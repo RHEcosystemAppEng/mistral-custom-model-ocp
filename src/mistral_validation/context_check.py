@@ -7,11 +7,10 @@ from pathlib import Path
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import Request
 
 from .serving import MODEL, SERVED_MODEL
-from .validation import OPENER, valid_chat, validate
+from .validation import CHAT_PATH, OPENER, valid_chat, validated_chat_endpoint
 
 
 MODEL_LENGTH = 32768
@@ -120,7 +119,8 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
               f"method={MEASUREMENT_METHOD}; report {path}")
         return 0 if passed else 1
 
-    if validate(oc, namespace, route_url, token, report_dir, oc_error):
+    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error)
+    if endpoint is None:
         return finish("protected route precheck failed; inspect validation report")
     try:
         service = oc.get("inferenceservice", MODEL, "-n", namespace)
@@ -129,21 +129,16 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         if count < 1 or int(resources.get("requests", {}).get("nvidia.com/gpu", count)) != count:
             raise ValueError()
         evidence["effective_gpu_count"] = count
-        base = route_url or service["status"]["url"]
-        parsed = urlsplit(base)
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
-                or parsed.query or parsed.fragment or (parsed.port is not None and parsed.port < 1)):
-            raise ValueError()
     except (oc_error, KeyError, TypeError, ValueError):
-        return finish("cannot establish deployed GPU allocation or route; inspect InferenceService")
+        return finish("cannot establish deployed GPU allocation; inspect InferenceService")
     try:
-        payload = measure_request(base.rstrip("/"), token, evidence)
+        payload = measure_request(endpoint.removesuffix(CHAT_PATH), token, evidence)
     except CheckFailure as error:
         evidence["result"] = str(error)
         return finish("token measurement failed; inspect tokenizer endpoint, model length, access, and route")
     started = time.monotonic()
     try:
-        status, body = post(base.rstrip("/") + "/v1/chat/completions", payload, token)
+        status, body = post(endpoint, payload, token)
         evidence["http_status"] = status
         if status in (401, 403):
             raise CheckFailure("authentication_failed")

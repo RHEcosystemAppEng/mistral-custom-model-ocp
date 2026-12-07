@@ -13,6 +13,7 @@ class ContextRouteHandler(RouteHandler):
     def do_POST(self):
         if self.path != "/tokenize" and int(self.headers["Content-Length"]) < 1000:
             return super().do_POST()
+        self.server.workload_paths.append(self.path)
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.headers.get("Authorization") != "Bearer platform-secret":
             self.send_error(403)
@@ -58,6 +59,7 @@ class ContextWorkflowTests(unittest.TestCase):
         self.server.RequestHandlerClass = ContextRouteHandler
         self.server.measured_messages = []
         self.server.context_requests = []
+        self.server.workload_paths = []
 
     def run_check(self, **extra):
         env = {**os.environ, "OC": str(FAKE_OC), "FAKE_OC_SCENARIO": "validate_ready",
@@ -174,8 +176,12 @@ class ContextWorkflowTests(unittest.TestCase):
         self.assertEqual(self.server.measured_messages, [])
 
     def test_context_check_uses_oc_login_for_the_advertised_route(self):
+        routes = self.directory / "routes.json"
+        routes.write_text(json.dumps([self.url, self.url + "/changed"]))
         result, evidence, raw = self.run_check(
-            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_URL=self.url, FAKE_OC_TOKEN="platform-secret")
+            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_SEQUENCE=str(routes), FAKE_OC_TOKEN="platform-secret")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(evidence["result"], "passed")
+        self.assertEqual(len(self.server.context_requests), 1)
+        self.assertEqual(set(self.server.workload_paths), {"/tokenize", "/v1/chat/completions"})
         self.assertNotIn("platform-secret", raw + result.stdout + result.stderr)
