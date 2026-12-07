@@ -13,12 +13,13 @@ from typing import Any
 
 from .preparation import JOB_NAME
 from .serving import MODEL
-from .validation import RouteFailure, verification_token
+from .validation import MISSING_OC_TOKEN_MESSAGE, MISSING_TOKEN_MESSAGE, RouteFailure, verification_token
 
 
 STAGES = ("preflight", "inventory", "preparation_interruption", "prepare", "install", "status",
           "validate", "restart-verify", "concurrency-check", "context-check", "human_review",
           "uninstall", "uninstall_repeat", "purge", "purge_repeat")
+EXTERNAL_ROUTE_STAGES = ("validate", "concurrency-check", "context-check")
 
 
 def now():
@@ -71,11 +72,15 @@ def write_summary(root, evidence):
     observed = evidence.get("tested_configuration", {})
     lines = [f"Verification: {evidence['result']}", f"Started: {evidence['started_utc']}",
              f"Updated: {evidence['updated_utc']}", f"Namespace: {evidence['namespace']}"]
+    if evidence.get("failure"):
+        lines.append(f"Failure: {evidence['failure']}")
     if observed:
         lines += [f"OCP {observed['ocp_version']}; RHOAI {observed['rhoai_version']}; "
                   f"{observed['actual_gpu_count']} GPUs: " + ", ".join(sorted({g['type'] for g in observed['gpu_devices']})),
                   f"Configuration SHA-256: {observed['configuration_sha256']}"]
-    lines += [f"{stage}: {value['result']}" for stage, value in evidence["checks"].items()]
+    for stage, value in evidence["checks"].items():
+        detail = f" ({value['failure']})" if value.get("failure") else ""
+        lines.append(f"{stage}: {value['result']}{detail}")
     lines += ["Human relevance conclusion: " + evidence["human_review"]["conclusion"],
               "Scope: only the recorded configuration; no other hardware or deployment is verified."]
     (root / "summary.md").write_text("\n\n".join(lines) + "\n")
@@ -196,10 +201,18 @@ def run(oc, cfg, args, oc_error):
         evidence["checks"][name] = value
         save()
         stage_options = options
-        if args.use_oc_token and name in ("validate", "concurrency-check", "context-check"):
+        external_route = name in EXTERNAL_ROUTE_STAGES
+        if args.use_oc_token and external_route:
             stage_options = options + ["--use-oc-token"]
-        code = subprocess.run(common + [command or name] + stage_options,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        completed = subprocess.run(common + [command or name] + stage_options,
+                                   stdout=subprocess.PIPE if external_route else subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, text=True, errors="replace")
+        code = completed.returncode
+        # Retain only the fixed credential lookup errors from the child CLI.
+        if code and external_route:
+            message = completed.stdout.strip()
+            if message in (MISSING_TOKEN_MESSAGE, MISSING_OC_TOKEN_MESSAGE):
+                value["failure"] = message
         value.update(result="passed" if code == 0 else "failed", finished_utc=now(),
                      elapsed_seconds=round(time.monotonic() - started, 3))
         save()
@@ -216,14 +229,17 @@ def run(oc, cfg, args, oc_error):
             print(error)
             return 1
         # A fresh claim avoids overwriting prepared weights or disrupting a service.
-        for resource, name in (("pvc", cfg["pvc"]["name"]), ("inferenceservice", MODEL)):
+        for resource, kind, name in (("pvc", "PersistentVolumeClaim", cfg["pvc"]["name"]),
+                                     ("inferenceservice", "InferenceService", MODEL)):
             try:
                 oc.get(resource, name, "-n", cfg["namespace"])
             except oc_error as error:
                 if not error.not_found:
                     raise
             else:
-                evidence["failure"] = "use a fresh dedicated namespace and absent claim/service"
+                evidence["failure"] = (f"{kind} {name} already exists in namespace {cfg['namespace']}. "
+                                       "Use a fresh dedicated namespace where the target claim and service are absent.")
+                print(f"FAIL verify-run: {evidence['failure']}", flush=True)
                 return 1
         for name in ("preflight", "inventory"):
             if not stage(name):
@@ -294,4 +310,7 @@ def run(oc, cfg, args, oc_error):
                 value.update(result="aborted", finished_utc=now())
         evidence["finished_utc"] = now()
         save()
-        print(f"Evidence saved in {root}; follow the runbook for human review, uninstall and explicit purge.")
+        if any(value["result"] != "not_run" for value in evidence["checks"].values()):
+            print(f"Evidence saved in {root}; follow the runbook for human review, uninstall and explicit purge.")
+        else:
+            print(f"Evidence saved in {root}.")

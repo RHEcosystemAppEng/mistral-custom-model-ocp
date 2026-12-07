@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .serving import SERVED_MODEL
+from .serving import MODEL, SERVED_MODEL
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -20,6 +20,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 OPENER = build_opener(ProxyHandler({}), NoRedirect())
 PROMPT = "Reply briefly to confirm availability."
+CHAT_PATH = "/v1/chat/completions"
 MISSING_TOKEN_MESSAGE = "FAIL authentication: set RHOAI_TOKEN to a RHOAI platform model access token"
 MISSING_OC_TOKEN_MESSAGE = "FAIL authentication: run oc login or set RHOAI_TOKEN to a RHOAI platform model access token"
 
@@ -104,7 +105,7 @@ def verification_token(oc, route_url, oc_error, *, use_oc_token):
 
 def chat_endpoint(oc, namespace, route_url, oc_error, *, require_advertised_route=False):
     try:
-        service = oc.get("inferenceservice", "mistral-large-instruct-2411", "-n", namespace)
+        service = oc.get("inferenceservice", MODEL, "-n", namespace)
     except oc_error as error:
         raise RouteFailure("readiness_failed", "cannot inspect InferenceService; check cluster access and deployment") from error
     ready = any(item.get("type") == "Ready" and item.get("status") == "True"
@@ -120,12 +121,13 @@ def chat_endpoint(oc, namespace, route_url, oc_error, *, require_advertised_rout
         raise RouteFailure("authentication_failed", "set RHOAI_TOKEN explicitly for a ROUTE_URL other than the advertised route")
     try:
         parsed = urlsplit(url)
+        port = parsed.port
     except ValueError as error:
         raise RouteFailure("route_failed", "external route URL is invalid; set ROUTE_URL to its HTTPS base URL") from error
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment):
+            or parsed.query or parsed.fragment or port == 0):
         raise RouteFailure("route_failed", "set ROUTE_URL to the external HTTPS route")
-    return url.rstrip("/") + "/v1/chat/completions"
+    return url.rstrip("/") + CHAT_PATH
 
 
 def chat(oc, namespace, route_url, oc_error, *, use_oc_token=False):
@@ -187,6 +189,13 @@ def save_report(report_dir, namespace, evidence):
 
 
 def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False):
+    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error,
+                                       include_exchange=include_exchange)
+    return 0 if endpoint is not None else 1
+
+
+def validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False) -> str | None:
+    """Report the route precheck and return the endpoint only on success."""
     evidence: dict[str, int | bool | str | None] = {
         "unauthenticated_status": None, "authenticated_status": None,
         "authenticated_chat_valid": False, "result": None,
@@ -194,15 +203,15 @@ def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_e
     if include_exchange:
         evidence.update(prompt=None, response=None)
 
-    def finish(result, action):
+    def finish(result, action, *, endpoint=None):
         evidence["result"] = result
         try:
             path = save_report(report_dir, namespace, evidence)
         except OSError:
             print("FAIL validation: cannot save report; check REPORT_DIR")
-            return 1
+            return None
         print(f"{'PASS' if result == 'passed' else 'FAIL'} validation: {action}; report {path}")
-        return 0 if result == "passed" else 1
+        return endpoint
 
     try:
         endpoint = chat_endpoint(oc, namespace, route_url, oc_error)
@@ -233,5 +242,5 @@ def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_e
         return finish("inference_failed", f"chat inference failed or response contract invalid (HTTP {auth_status}); inspect model logs")
     evidence["authenticated_chat_valid"] = True
     if include_exchange:
-        evidence["response"] = reply.content
-    return finish("passed", "unauthenticated request rejected and authenticated chat response valid")
+        evidence["response"] = reply.content.replace(token, "[REDACTED]") if token else reply.content
+    return finish("passed", "unauthenticated request rejected and authenticated chat response valid", endpoint=endpoint)

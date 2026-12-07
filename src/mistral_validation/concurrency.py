@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from typing import Any
 
 from .serving import MODEL, SERVED_MODEL
-from .validation import PAYLOAD, valid_chat, validate
+from .validation import PAYLOAD, valid_chat, validated_chat_endpoint
 
 
 REQUEST_COUNT = 20
@@ -123,7 +123,8 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         print(f"{'PASS' if passed else 'FAIL'} concurrency: {detail}; report {path}")
         return 0 if passed else 1
 
-    if validate(oc, namespace, route_url, token, report_dir, oc_error):
+    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error)
+    if endpoint is None:
         return finish("protected route precheck failed; inspect validation report")
     try:
         service = oc.get("inferenceservice", MODEL, "-n", namespace)
@@ -132,14 +133,8 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         if count < 1 or int(resources.get("requests", {}).get("nvidia.com/gpu", count)) != count:
             raise ValueError()
         evidence["effective_gpu_count"] = count
-        url = route_url or service["status"]["url"]
-        parsed = urlsplit(url)
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
-                or parsed.query or parsed.fragment or (parsed.port is not None and parsed.port < 1)):
-            raise ValueError()
-        endpoint = url.rstrip("/") + "/v1/chat/completions"
     except (oc_error, KeyError, TypeError, ValueError):
-        return finish("cannot establish deployed GPU allocation or route; inspect InferenceService")
+        return finish("cannot establish deployed GPU allocation; inspect InferenceService")
     gate = threading.Barrier(REQUEST_COUNT)
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=REQUEST_COUNT) as pool:

@@ -247,6 +247,11 @@ if scenario == "validate_ready" and resource == "inferenceservice":
                                    "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
     if os.environ.get("FAKE_OC_ROUTE_URL"):
         objects["inferenceservice"]["status"]["url"] = os.environ["FAKE_OC_ROUTE_URL"]
+    if os.environ.get("FAKE_OC_ROUTE_SEQUENCE"):
+        path = Path(os.environ["FAKE_OC_ROUTE_SEQUENCE"])
+        url, *remaining = json.loads(path.read_text())
+        objects["inferenceservice"]["status"]["url"] = url
+        path.write_text(json.dumps(remaining or [url]))
     objects["inferenceservice"]["spec"] = {"predictor": {"model": {"resources": {"limits": {"nvidia.com/gpu": "4"}}}}}
 if scenario == "validate_unready" and resource == "inferenceservice":
     objects["inferenceservice"] = {"status": {"conditions": [{"type": "Ready", "status": "False"}]}}

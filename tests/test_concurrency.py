@@ -75,11 +75,14 @@ class ConcurrencyWorkflowTests(unittest.TestCase):
         self.assertNotIn("response", validation)
 
     def test_make_uses_oc_login_for_the_advertised_route(self):
+        routes = self.directory / "routes.json"
+        routes.write_text(json.dumps([self.url, self.url + "/changed"]))
         result, evidence, raw = self.run_check(
-            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_URL=self.url, FAKE_OC_TOKEN="platform-secret")
+            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_SEQUENCE=str(routes), FAKE_OC_TOKEN="platform-secret")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(evidence["result"], "passed")
         self.assertEqual(self.server.auth_count, 21)
+        self.assertEqual({path for path, _, _ in self.server.requests}, {"/v1/chat/completions"})
         self.assertNotIn("platform-secret", result.stdout + result.stderr + raw)
 
     def test_make_requires_explicit_token_for_route_override(self):
