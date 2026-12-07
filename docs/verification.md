@@ -6,8 +6,10 @@ workflow also interrupts preparation and requires explicit cleanup. Run them
 when disruption is acceptable.
 
 Use the same namespace, PVC, image set, and configuration throughout a run.
-For external-route checks, supply `RHOAI_TOKEN` as described in the installation
-guide. Keep it exported until the checks finish, then run `unset RHOAI_TOKEN`.
+With an active `oc` login that has model access, the external-route checks use the
+HTTPS route advertised by the InferenceService. An explicit `RHOAI_TOKEN` takes
+precedence and is required when you supply `ROUTE_URL`. If you export a token,
+run `unset RHOAI_TOKEN` after the checks.
 Reports are written under `reports/` by default; set `REPORT_DIR` to override it.
 Keep reports private and out of Git.
 
@@ -36,10 +38,10 @@ response, model weights, or tokens.
 
 ## Concurrent requests
 
-After `make validate` succeeds, keep `RHOAI_TOKEN` in the environment and run:
+With an active `oc` login that has model access, run:
 
 ```sh
-make concurrency-check NAMESPACE=mistral-custom-model-ocp ROUTE_URL="https://<external-route-host>"
+make concurrency-check NAMESPACE=mistral-custom-model-ocp
 ```
 
 The command repeats the protected-route precheck, then releases 20 worker threads
@@ -69,15 +71,13 @@ and model logs as appropriate. Run this check against the effective deployment t
 
 ## Near-32K context
 
-After `make validate` succeeds, keep the model access token in `RHOAI_TOKEN`
-and run this check separately from concurrency:
+Run this check separately from concurrency:
 
 ```sh
-make context-check NAMESPACE=mistral-custom-model-ocp ROUTE_URL="https://<external-route-host>"
+make context-check NAMESPACE=mistral-custom-model-ocp
 ```
 
-`ROUTE_URL` can be omitted when the InferenceService publishes its external HTTPS
-URL in `status.url`. The command repeats the protected-route precheck, then uses
+The command repeats the protected-route precheck, then uses
 authenticated `POST /tokenize` requests to measure synthetic padding with the
 server's chat template and generation prompt. This uses the
 [vLLM tokenization API](https://docs.vllm.ai/en/v0.6.3.post1/serving/openai_compatible_server.html).
@@ -118,14 +118,15 @@ and records their outcomes in a new, private `REPORT_DIR/run-<UTC>/` directory:
 
 ```sh
 # Use a fresh dedicated namespace with an existing IBM pull secret.
-# Supply RHOAI_TOKEN through the environment as described above.
+# Log in with oc using an account with model access, or export RHOAI_TOKEN.
 make verify-run NAMESPACE=mistral-verification PULL_SECRET=ibm-entitlement \
   GPU_COUNT=8 PVC_NAME=mistral-weights PVC_SIZE=140Gi \
   LAYOUT=.local/2411-layout.json SERVING_TIMEOUT=3600s
 ```
 
-The command requires the target claim and InferenceService to be absent. It
-runs preflight and inventory, begins preparation, interrupts the local preparation
+The command checks that the target claim and InferenceService are absent and
+that a token is available before starting. It runs preflight and inventory,
+begins preparation, interrupts the local preparation
 observer once an init container is running, then reruns preparation. The second
 preparation deletes the earlier Job and clears incomplete staging. This exercises
 an operator interruption and retry; it does not simulate a failed storage device.
@@ -135,6 +136,8 @@ resources while the wrapper is active.
 
 The wrapper then installs, checks status and the protected external route,
 verifies restart recovery, and runs concurrency and context checks separately.
+When using the login fallback, each external-route check reads the current login
+token when it starts.
 It records UTC timestamps, elapsed stage times, requested parameters, observed
 OCP/RHOAI versions, GPU devices/count, runtime image and observed image ID,
 capacity arguments, PVC UID/capacity, preparation image IDs and peak PVC usage.

@@ -26,6 +26,13 @@ if args and args[0] == "apply":
         with open(os.environ["FAKE_OC_APPLIED_RESOURCES"], "a") as applied:
             applied.write(json.dumps(applied_item) + "\n")
 
+if args == ["whoami", "--show-token"] and scenario in ("validate_ready", "cleanup"):
+    token = os.environ.get("FAKE_OC_TOKEN", "")
+    if token:
+        print(token)
+        sys.exit(0)
+    sys.exit(1)
+
 if scenario.startswith("cleanup"):
     state_path = Path(os.environ["FAKE_OC_STATE"])
     state = json.loads(state_path.read_text())
@@ -69,12 +76,6 @@ if scenario.startswith("cleanup"):
 if args == ["whoami"]:
     print("test-operator")
     sys.exit(0)
-if args == ["whoami", "--show-token"] and scenario == "validate_ready":
-    token = os.environ.get("FAKE_OC_TOKEN", "")
-    if token:
-        print(token)
-        sys.exit(0)
-    sys.exit(1)
 if args[:2] == ["auth", "can-i"]:
     print("no" if scenario == "denied" else "yes")
     sys.exit(0)

@@ -172,3 +172,10 @@ class ContextWorkflowTests(unittest.TestCase):
         self.assertIn("RHOAI_TOKEN", result.stdout + result.stderr)
         self.assertIsNone(evidence)
         self.assertEqual(self.server.measured_messages, [])
+
+    def test_context_check_uses_oc_login_for_the_advertised_route(self):
+        result, evidence, raw = self.run_check(
+            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_URL=self.url, FAKE_OC_TOKEN="platform-secret")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(evidence["result"], "passed")
+        self.assertNotIn("platform-secret", raw + result.stdout + result.stderr)

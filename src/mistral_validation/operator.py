@@ -4,7 +4,6 @@
 import argparse
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,7 +16,7 @@ from .inventory import collect as collect_inventory
 from .deployment import RUNTIME_IMAGE, render as deployment_config
 from .serving import observe as observe_serving
 from .serving import verify_restart
-from .validation import MISSING_TOKEN_MESSAGE
+from .validation import RouteFailure, verification_token
 from .validation import chat as chat_route
 from .validation import validate as validate_route
 from .runtime_check import check as check_runtime
@@ -357,7 +356,8 @@ def main():
     parser.add_argument("--serving-timeout", default="3600s", help="startup and readiness timeout in seconds with an s suffix")
     parser.add_argument("--report-dir", default="reports", help="local operation report directory")
     parser.add_argument("--route-url", default="", help="external HTTPS route; empty uses InferenceService status")
-    parser.add_argument("--use-oc-token", action="store_true", help="let chat fall back to the current oc login for the advertised route")
+    parser.add_argument("--use-oc-token", action="store_true",
+                        help="let chat and external-route verification use the current oc login for the advertised route")
     parser.add_argument("--include-exchange", action="store_true", help="include prompt and assistant reply in the validate report")
     parser.add_argument("--cleanup-timeout", default="300s", help="per-request cleanup timeout in seconds with an s suffix")
     parser.add_argument("--run-report", default="", help="verification.json path for purge-run")
@@ -390,15 +390,17 @@ def main():
     if args.command == "chat":
         return chat_route(Oc(args.oc), cfg["namespace"], args.route_url, OcError, use_oc_token=args.use_oc_token)
     if args.command in ("validate", "concurrency-check", "context-check"):
-        token = os.environ.get("RHOAI_TOKEN", "")
-        if not token:
-            print(MISSING_TOKEN_MESSAGE)
+        oc = Oc(args.oc)
+        try:
+            token = verification_token(oc, args.route_url, OcError, use_oc_token=args.use_oc_token)
+        except RouteFailure as error:
+            print(error)
             return 1
         if args.command == "concurrency-check":
-            return check_concurrency(Oc(args.oc), cfg, args.route_url, token, args.report_dir, OcError)
+            return check_concurrency(oc, cfg, args.route_url, token, args.report_dir, OcError)
         if args.command == "context-check":
-            return check_context(Oc(args.oc), cfg, args.route_url, token, args.report_dir, OcError)
-        return validate_route(Oc(args.oc), cfg["namespace"], args.route_url, token, args.report_dir, OcError,
+            return check_context(oc, cfg, args.route_url, token, args.report_dir, OcError)
+        return validate_route(oc, cfg["namespace"], args.route_url, token, args.report_dir, OcError,
                               include_exchange=args.include_exchange)
     if args.command == "render-discovery":
         print(json.dumps(render_discovery(cfg, WEIGHT_IMAGES), indent=2))
