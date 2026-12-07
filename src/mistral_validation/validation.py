@@ -21,6 +21,14 @@ class NoRedirect(HTTPRedirectHandler):
 OPENER = build_opener(ProxyHandler({}), NoRedirect())
 PROMPT = "Reply briefly to confirm availability."
 MISSING_TOKEN_MESSAGE = "FAIL authentication: set RHOAI_TOKEN to a RHOAI platform model access token"
+MISSING_OC_TOKEN_MESSAGE = "FAIL authentication: run oc login or set RHOAI_TOKEN to a RHOAI platform model access token"
+
+
+def oc_login_token(oc, oc_error):
+    try:
+        return oc.run("whoami", "--show-token").strip()
+    except oc_error:
+        return ""
 
 
 def chat_payload(prompt: str, max_tokens: int) -> bytes:
@@ -82,6 +90,18 @@ class RouteFailure(Exception):
         self.result = result
 
 
+def verification_token(oc, route_url, oc_error, *, use_oc_token):
+    token = os.environ.get("RHOAI_TOKEN", "")
+    if token:
+        return token
+    if not use_oc_token or route_url:
+        raise RouteFailure("authentication_failed", MISSING_TOKEN_MESSAGE)
+    token = oc_login_token(oc, oc_error)
+    if not token:
+        raise RouteFailure("authentication_failed", MISSING_OC_TOKEN_MESSAGE)
+    return token
+
+
 def chat_endpoint(oc, namespace, route_url, oc_error, *, require_advertised_route=False):
     try:
         service = oc.get("inferenceservice", "mistral-large-instruct-2411", "-n", namespace)
@@ -136,12 +156,9 @@ def chat(oc, namespace, route_url, oc_error, *, use_oc_token=False):
         print(f"FAIL chat: {error}", file=sys.stderr)
         return 1
     if not token:
-        try:
-            token = oc.run("whoami", "--show-token").strip()
-        except oc_error:
-            token = ""
+        token = oc_login_token(oc, oc_error)
         if not token:
-            print("FAIL authentication: run oc login or set RHOAI_TOKEN to a RHOAI platform model access token", file=sys.stderr)
+            print(MISSING_OC_TOKEN_MESSAGE, file=sys.stderr)
             return 1
     status, body = request_chat(endpoint, token, payload=chat_payload(prompt, max_tokens))
     if status != 200:

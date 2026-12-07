@@ -147,10 +147,17 @@ context inference, and restart recovery on your deployment.
 
 ## Check the protected external route
 
-After the InferenceService is Ready, use a RHOAI model access token for the
-deployed model. Supply the token through `RHOAI_TOKEN` in the process environment;
-do not put it in a Make variable, command argument, or committed file. The
-rendered InferenceService requests an exposed route with platform authentication.
+After the InferenceService is Ready, run validation with an active `oc` login
+that has model access. The rendered InferenceService requests an exposed route
+with platform authentication.
+
+```sh
+make validate NAMESPACE=mistral-custom-model-ocp
+```
+
+The command uses the external HTTPS URL advertised in `status.url`. An explicit
+`RHOAI_TOKEN` in the process environment takes precedence over the login token.
+Supply it when overriding `ROUTE_URL`.
 
 ```sh
 read -rs RHOAI_TOKEN  # paste the RHOAI model access token, then press Enter
@@ -159,8 +166,7 @@ make validate NAMESPACE=mistral-custom-model-ocp ROUTE_URL="https://<external-ro
 unset RHOAI_TOKEN
 ```
 
-`ROUTE_URL` may be omitted when the InferenceService reports its external HTTPS
-URL in `status.url`. The command checks InferenceService readiness, sends an
+The command checks InferenceService readiness, sends an
 unauthenticated chat request and requires HTTP 401 or 403, then sends the same
 request with `Authorization: Bearer` and the platform token. Success requires
 HTTP 200, the intended model ID, an assistant message, and nonempty content.

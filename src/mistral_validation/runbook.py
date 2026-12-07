@@ -13,6 +13,7 @@ from typing import Any
 
 from .preparation import JOB_NAME
 from .serving import MODEL
+from .validation import RouteFailure, verification_token
 
 
 STAGES = ("preflight", "inventory", "preparation_interruption", "prepare", "install", "status",
@@ -194,7 +195,10 @@ def run(oc, cfg, args, oc_error):
         value = {"started_utc": now(), "result": "running"}
         evidence["checks"][name] = value
         save()
-        code = subprocess.run(common + [command or name] + options,
+        stage_options = options
+        if args.use_oc_token and name in ("validate", "concurrency-check", "context-check"):
+            stage_options = options + ["--use-oc-token"]
+        code = subprocess.run(common + [command or name] + stage_options,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
         value.update(result="passed" if code == 0 else "failed", finished_utc=now(),
                      elapsed_seconds=round(time.monotonic() - started, 3))
@@ -205,8 +209,11 @@ def run(oc, cfg, args, oc_error):
     save()
     print(f"Run evidence: {root}", flush=True)
     try:
-        if not os.environ.get("RHOAI_TOKEN"):
-            evidence["failure"] = "RHOAI_TOKEN is required before starting"
+        try:
+            verification_token(oc, args.route_url, oc_error, use_oc_token=args.use_oc_token)
+        except RouteFailure as error:
+            evidence["failure"] = str(error)
+            print(error)
             return 1
         # A fresh claim avoids overwriting prepared weights or disrupting a service.
         for resource, name in (("pvc", cfg["pvc"]["name"]), ("inferenceservice", MODEL)):

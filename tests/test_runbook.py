@@ -52,6 +52,18 @@ class RunbookTests(unittest.TestCase):
         self.assertNotIn("private-token", report + result.stdout + result.stderr)
         self.assertIn("fresh dedicated namespace", report)
 
+    def test_make_verify_run_accepts_oc_login_before_checking_claim(self):
+        result = subprocess.run(
+            ["make", "-s", "verify-run", f"PYTHON={sys.executable}", "NAMESPACE=runbook",
+             f"OC={ROOT / 'tests/fake_oc.py'}", f"REPORT_DIR={self.root}", "ROUTE_URL="],
+            cwd=ROOT, env={**self.env, "FAKE_OC_TOKEN": "private-login-token"},
+            capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        report = next(self.root.glob("run-*/verification.json")).read_text()
+        self.assertIn("fresh dedicated namespace", report)
+        self.assertNotIn("private-login-token", report + result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text()), self.objects)
+
     def test_purge_refuses_replacement_claim(self):
         report = self.root / "verification.json"
         report.write_text(json.dumps({"namespace": "runbook", "requested_configuration": {

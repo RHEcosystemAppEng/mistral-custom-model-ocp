@@ -195,6 +195,13 @@ class ValidateWorkflowTests(unittest.TestCase):
         self.assertIsNone(evidence)
         self.assertIn("RHOAI_TOKEN", result.stdout + result.stderr)
 
+    def test_validate_uses_oc_login_for_the_advertised_route(self):
+        result, evidence, raw = self.run_validate(
+            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_URL=self.url, FAKE_OC_TOKEN="platform-secret")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(evidence["result"], "passed")
+        self.assertNotIn("platform-secret", raw + result.stdout + result.stderr)
+
     def test_unprotected_route_fails_authentication_check(self):
         self.server.allow_anonymous = True
         result, evidence, _ = self.run_validate()

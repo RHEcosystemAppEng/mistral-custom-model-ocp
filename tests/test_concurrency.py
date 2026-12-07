@@ -74,6 +74,22 @@ class ConcurrencyWorkflowTests(unittest.TestCase):
         self.assertNotIn("prompt", validation)
         self.assertNotIn("response", validation)
 
+    def test_make_uses_oc_login_for_the_advertised_route(self):
+        result, evidence, raw = self.run_check(
+            ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_URL=self.url, FAKE_OC_TOKEN="platform-secret")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(evidence["result"], "passed")
+        self.assertEqual(self.server.auth_count, 21)
+        self.assertNotIn("platform-secret", result.stdout + result.stderr + raw)
+
+    def test_make_requires_explicit_token_for_route_override(self):
+        result, evidence, _ = self.run_check(
+            RHOAI_TOKEN="", FAKE_OC_ROUTE_URL="https://model.example.test", FAKE_OC_TOKEN="platform-secret")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("set RHOAI_TOKEN", result.stdout)
+        self.assertIsNone(evidence)
+        self.assertEqual(self.server.auth_count, 0)
+
     def test_single_bad_response_fails_batch_without_losing_other_outcomes(self):
         self.server.batch_failure = True
         result, evidence, raw = self.run_check()

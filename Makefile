@@ -54,7 +54,7 @@ restart-verify:
 	$(PYTHON) -m mistral_validation restart-verify --oc "$(OC)" $(OPERATOR_ARGS) --serving-timeout "$(SERVING_TIMEOUT)" --report-dir "$(REPORT_DIR)"
 
 validate:
-	$(PYTHON) -m mistral_validation validate --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --include-exchange
+	$(PYTHON) -m mistral_validation validate --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --include-exchange --use-oc-token
 
 .PHONY: chat
 ifneq ($(origin PROMPT),undefined)
@@ -67,15 +67,15 @@ chat:
 
 .PHONY: concurrency-check
 concurrency-check:
-	$(PYTHON) -m mistral_validation concurrency-check --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)"
+	$(PYTHON) -m mistral_validation concurrency-check --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --use-oc-token
 
 .PHONY: context-check
 context-check:
-	$(PYTHON) -m mistral_validation context-check --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)"
+	$(PYTHON) -m mistral_validation context-check --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --use-oc-token
 
 .PHONY: verify-run
 verify-run:
-	$(PYTHON) -m mistral_validation verify-run --oc "$(OC)" $(OPERATOR_ARGS) --layout "$(LAYOUT)" --prepare-timeout "$(PREPARE_TIMEOUT)" --serving-timeout "$(SERVING_TIMEOUT)" --cleanup-timeout "$(CLEANUP_TIMEOUT)" --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)"
+	$(PYTHON) -m mistral_validation verify-run --oc "$(OC)" $(OPERATOR_ARGS) --layout "$(LAYOUT)" --prepare-timeout "$(PREPARE_TIMEOUT)" --serving-timeout "$(SERVING_TIMEOUT)" --cleanup-timeout "$(CLEANUP_TIMEOUT)" --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --use-oc-token
 
 RUN_REPORT ?=
 .PHONY: purge-run
