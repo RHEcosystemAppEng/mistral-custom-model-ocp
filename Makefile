@@ -73,15 +73,6 @@ concurrency-check:
 context-check:
 	$(PYTHON) -m mistral_validation context-check --oc "$(OC)" $(OPERATOR_ARGS) --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --use-oc-token
 
-.PHONY: verify-run
-verify-run:
-	$(PYTHON) -m mistral_validation verify-run --oc "$(OC)" $(OPERATOR_ARGS) --layout "$(LAYOUT)" --prepare-timeout "$(PREPARE_TIMEOUT)" --serving-timeout "$(SERVING_TIMEOUT)" --cleanup-timeout "$(CLEANUP_TIMEOUT)" --route-url "$(ROUTE_URL)" --report-dir "$(REPORT_DIR)" --use-oc-token
-
-RUN_REPORT ?=
-.PHONY: purge-run
-purge-run:
-	$(PYTHON) -m mistral_validation purge-run --oc "$(OC)" $(OPERATOR_ARGS) --run-report "$(RUN_REPORT)" --cleanup-timeout "$(CLEANUP_TIMEOUT)"
-
 .PHONY: test
 test:
 	$(PYTHON) -m unittest discover -s tests -v
