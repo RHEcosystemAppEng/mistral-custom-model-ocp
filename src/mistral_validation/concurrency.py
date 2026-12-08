@@ -1,17 +1,15 @@
 """Exercise twenty authenticated requests against the protected external route."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from http.client import HTTPSConnection, HTTPException
-import json
 import socket
-from pathlib import Path
 import threading
 import time
 from urllib.parse import urlsplit
 from typing import Any
 
 from .serving import MODEL, SERVED_MODEL
+from .support import save_report
 from .validation import PAYLOAD, valid_chat, validated_chat_endpoint
 
 
@@ -108,14 +106,9 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
                 "elapsed_seconds": 0.0, "requests": [], "result": "prerequisite_failed"}
 
     def finish(detail):
-        timestamp = datetime.now(timezone.utc)
         evidence["failure_detail"] = detail
         try:
-            root = Path(report_dir)
-            root.mkdir(parents=True, exist_ok=True)
-            path = root / f"concurrency-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-            path.write_text(json.dumps({"timestamp_utc": timestamp.isoformat(), "namespace": namespace,
-                                        **evidence}, indent=2) + "\n")
+            path = save_report(report_dir, namespace, evidence, "concurrency")
         except OSError:
             print("FAIL concurrency: cannot save report; check REPORT_DIR")
             return 1

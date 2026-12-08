@@ -1,15 +1,14 @@
 """Run chat inference and validate the protected RHOAI external route."""
 
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import sys
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from . import support
 from .serving import MODEL, SERVED_MODEL
 
 
@@ -178,16 +177,6 @@ def chat(oc, namespace, route_url, oc_error, *, use_oc_token=False):
     return 0
 
 
-def save_report(report_dir, namespace, evidence):
-    root = Path(report_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc)
-    path = root / f"validation-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    data = {"timestamp_utc": timestamp.isoformat(), "namespace": namespace, **evidence}
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    return path
-
-
 def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False):
     endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error,
                                        include_exchange=include_exchange)
@@ -206,7 +195,7 @@ def validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_erro
     def finish(result, action, *, endpoint=None):
         evidence["result"] = result
         try:
-            path = save_report(report_dir, namespace, evidence)
+            path = support.save_report(report_dir, namespace, evidence, "validation")
         except OSError:
             print("FAIL validation: cannot save report; check REPORT_DIR")
             return None

@@ -1,15 +1,14 @@
 """Measure a near-32K chat request and verify inference on the protected route."""
 
-from datetime import datetime, timezone
 from http.client import HTTPException
 import json
-from pathlib import Path
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from .serving import MODEL, SERVED_MODEL
+from .support import save_report
 from .validation import CHAT_PATH, OPENER, valid_chat, validated_chat_endpoint
 
 
@@ -102,14 +101,9 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         "timeout_seconds": TIMEOUT_SECONDS, "result": "prerequisite_failed"}
 
     def finish(detail):
-        timestamp = datetime.now(timezone.utc)
         evidence["failure_detail"] = detail
         try:
-            root = Path(report_dir)
-            root.mkdir(parents=True, exist_ok=True)
-            path = root / f"context-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-            path.write_text(json.dumps({"timestamp_utc": timestamp.isoformat(), "namespace": namespace,
-                                        **evidence}, indent=2) + "\n")
+            path = save_report(report_dir, namespace, evidence, "context")
         except OSError:
             print("FAIL context: cannot save report; check REPORT_DIR")
             return 1

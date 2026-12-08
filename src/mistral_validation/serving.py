@@ -3,13 +3,14 @@
 from datetime import datetime, timezone
 from http.client import HTTPSConnection, HTTPException
 import json
-from pathlib import Path
 import socket
 import ssl
 import subprocess
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
+
+from .support import save_report
 
 
 MODEL = "mistral-large-instruct-2411"
@@ -153,18 +154,6 @@ def mounted_readonly(pod, pvc_name, runtime_image):
                if item.get("persistentVolumeClaim", {}).get("claimName") == pvc_name}
     return any(item.get("mountPath") == "/mnt/models" and item.get("name") in volumes
                and item.get("readOnly") is True for item in containers[0].get("volumeMounts", []))
-
-
-def save_report(report_dir, namespace, data, prefix="serving"):
-    root = Path(report_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc)
-    path = root / f"{prefix}-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    data = {"timestamp_utc": timestamp.isoformat(), "namespace": namespace, **data}
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(data, indent=2) + "\n")
-    temporary.replace(path)
-    return path
 
 
 def is_ready(resource):

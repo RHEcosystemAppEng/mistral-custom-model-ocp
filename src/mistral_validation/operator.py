@@ -2,7 +2,6 @@
 """Install, serve, and verify Mistral Large Instruct 2411 on OpenShift AI."""
 
 import argparse
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -16,6 +15,7 @@ from .inventory import collect as collect_inventory
 from .deployment import RUNTIME_IMAGE, render as deployment_config
 from .serving import observe as observe_serving
 from .serving import verify_restart
+from .support import save_report
 from .validation import RouteFailure, verification_token
 from .validation import chat as chat_route
 from .validation import validate as validate_route
@@ -537,18 +537,13 @@ def prepare(oc, cfg, resources, timeout, layout, report_dir):
     if not match:
         print("FAIL preparation: Job completed without a verified completion report; inspect the Job")
         return 1
-    timestamp = datetime.now(timezone.utc)
-    report_path = report_root / f"preparation-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%SZ')}.json"
-    report_data = {"timestamp_utc": timestamp.isoformat(),
-                   "namespace": namespace, "pvc": {**cfg["pvc"], "uid": identity["uid"]}, "job": JOB_NAME,
+    report_data = {"pvc": {**cfg["pvc"], "uid": identity["uid"]}, "job": JOB_NAME,
                    "model": layout["model"],
                    "verified_files": int(match.group(1)), "peak_pvc_used_kib": int(match.group(2)),
                    "source_images": [{"reference": reference, "observed_image_id": image_id}
                                      for reference, image_id in zip(WEIGHT_IMAGES, pulled)]}
     try:
-        temporary = report_path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(report_data, indent=2) + "\n")
-        temporary.replace(report_path)
+        report_path = save_report(report_root, namespace, report_data, "preparation")
     except OSError:
         print("FAIL preparation: Job completed but local report could not be saved; inspect the Job and REPORT_DIR")
         return 1
