@@ -169,33 +169,6 @@ class InstalledCliTests(unittest.TestCase):
         self.assertEqual(json.loads(summary)["exception_type"], "ModuleNotFoundError")
         self.assertEqual(json.loads(summary)["stage"], "imports")
 
-    def test_runbook_children_use_the_installed_environment(self):
-        root = self.outside / "runbook"
-        root.mkdir()
-        marker = root / "child-preflight"
-        oc = root / "oc"
-        oc.write_text(
-            f"#!{self.python}\n"
-            "from pathlib import Path\nimport sys\n"
-            "if sys.argv[1:3] in (['get', 'pvc'], ['get', 'inferenceservice']):\n"
-            "    print('Error from server (NotFound)', file=sys.stderr)\n"
-            "elif sys.argv[1:] == ['whoami']:\n"
-            f"    Path({str(marker)!r}).touch()\n"
-            "raise SystemExit(1)\n")
-        oc.chmod(0o755)
-        # A bare python3 subprocess would fail before reaching the fake oc.
-        wrong_python = root / "python3"
-        wrong_python.write_text("#!/bin/sh\nexit 99\n")
-        wrong_python.chmod(0o755)
-        result = subprocess.run(
-            [str(self.cli), "verify-run", "--oc", str(oc), "--report-dir", str(root)],
-            cwd=self.outside, env={**self.env, "PATH": str(root), "RHOAI_TOKEN": "test-token"},
-            capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertTrue(marker.exists(), result.stdout + result.stderr)
-        report = json.loads(next(root.glob("run-*/verification.json")).read_text())
-        self.assertEqual(report["checks"]["preflight"]["result"], "failed")
-
 
 if __name__ == "__main__":
     unittest.main()

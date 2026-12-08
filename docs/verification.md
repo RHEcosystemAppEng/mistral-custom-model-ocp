@@ -1,8 +1,7 @@
 # Extended deployment verification
 
 Start with the [installation guide](../README.md). These checks are optional for
-a basic deployment. Restart verification deletes the serving pod; the complete
-workflow also interrupts preparation and requires explicit cleanup. Run them
+a basic deployment. Restart verification deletes the serving pod, so run it
 when disruption is acceptable.
 
 Use the same namespace, PVC, image set, and configuration throughout a run.
@@ -111,77 +110,3 @@ rejection, transport, response validation, usage mismatch, or report writes exit
 nonzero. Inspect the report's `result` and HTTP statuses to distinguish these
 failures, then check endpoint access, route connectivity, predictor capacity,
 and model logs as appropriate. Run this check against the effective deployment to assess its near-32K capacity.
-
-## Complete verification workflow
-
-Use one namespace, claim, image set and configuration throughout a run. The
-individual installation and verification commands can be run separately; this wrapper executes them
-and records their outcomes in a new, private `REPORT_DIR/run-<UTC>/` directory:
-
-```sh
-# Use a fresh dedicated namespace with an existing IBM pull secret.
-# Log in with oc using an account with model access, or export RHOAI_TOKEN.
-make verify-run NAMESPACE=mistral-verification PULL_SECRET=ibm-entitlement \
-  GPU_COUNT=8 PVC_NAME=mistral-weights PVC_SIZE=140Gi \
-  LAYOUT=.local/2411-layout.json SERVING_TIMEOUT=3600s
-```
-
-The command checks that the target claim and InferenceService are absent and
-that a token is available before starting. It runs preflight and inventory,
-begins preparation, interrupts the local preparation
-observer once an init container is running, then reruns preparation. The second
-preparation deletes the earlier Job and clears incomplete staging. This exercises
-an operator interruption and retry; it does not simulate a failed storage device.
-No completed model directory is replaced. Preparation can take hours, depending
-on image pulls and storage. Do not run another operator command against these
-resources while the wrapper is active.
-
-The wrapper then installs, checks status and the protected external route,
-verifies restart recovery, and runs concurrency and context checks separately.
-When using the login fallback, each external-route check reads the current login
-token when it starts.
-It records UTC timestamps, elapsed stage times, requested parameters, observed
-OCP/RHOAI versions, GPU devices/count, runtime image and observed image ID,
-capacity arguments, PVC UID/capacity, preparation image IDs and peak PVC usage.
-The serving stage report records readiness and model loading time. Peak PVC
-usage is the preparation sampler's allocated contents maximum, not a continuous
-filesystem capacity measurement. A hash of the effective ServingRuntime and
-InferenceService specs is compared before and after the checks; a change fails
-the run. Reports from previous runs are never automatically merged.
-
-`verification.json` is the machine-readable index; `summary.md` is the short
-reviewer handoff, alongside individual JSON check reports. The index is saved
-after each stage, including failures. Unrun checks remain `not_run`; stage
-failure stops subsequent checks and preserves resources for troubleshooting.
-Raw child command output, API objects, environment, prompts and responses are
-not copied into the bundle. If a stage fails, inspect the named stage report,
-then follow the [troubleshooting guide](../README.md#troubleshooting).
-Retain the complete private bundle.
-
-Automated HTTP and structural response checks do not establish answer relevance.
-The wrapper exits zero when the automated checks pass and nonzero when the
-automated run fails. Human review and cleanup still require separate steps.
-There is no CLI command to complete the human-review stage.
-For a separate human assessment, inspect responses to short synthetic questions
-with known answers and record only the review timestamp, sample count, reviewer
-identifier, and a conclusion of relevant, mixed, or irrelevant. Keep prompts and
-responses out of the repository. A separate assessment does not change the
-wrapper's machine-readable pending result.
-
-After retaining the bundle, explicitly uninstall and purge the recorded run:
-
-```sh
-make purge-run NAMESPACE=mistral-verification PVC_NAME=mistral-weights \
-  RUN_REPORT=reports/run-<UTC>/verification.json
-unset RHOAI_TOKEN
-```
-
-This runs uninstall twice, then purge twice, and records each result and elapsed
-time in the same bundle. It checks the namespace, claim name and recorded PVC
-UID before removing resources. `purge-run` returns zero when cleanup succeeds;
-the report's overall verification remains incomplete with human review pending.
-The existing `make uninstall` and `make purge` commands remain available for
-recovery after an early workflow failure before the PVC UID could be recorded.
-With a `Retain` policy, arrange deletion of retained model data with the storage
-administrator and record its completion privately. A PVC deletion alone does
-not establish removal of retained data.

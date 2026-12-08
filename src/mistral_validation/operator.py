@@ -22,7 +22,6 @@ from .runtime_check import check as check_runtime
 from .concurrency import check as check_concurrency
 from .context_check import check as check_context
 from .cleanup import cleanup
-from .runbook import run as run_runbook, purge_run
 
 
 WEIGHT_IMAGES = [
@@ -343,7 +342,7 @@ def main():
         epilog="Deployment sequence: preflight, inventory, prepare, install, status, validate. "
                "Uninstall preserves model storage; purge explicitly deletes the model PVC.",
     )
-    parser.add_argument("command", choices=("preflight", "inventory", "render-config", "render-deployment", "render-discovery", "render-preparation", "prepare", "install", "status", "validate", "chat", "restart-verify", "runtime-check", "concurrency-check", "context-check", "uninstall", "purge", "verify-run", "purge-run"),
+    parser.add_argument("command", choices=("preflight", "inventory", "render-config", "render-deployment", "render-discovery", "render-preparation", "prepare", "install", "status", "validate", "chat", "restart-verify", "runtime-check", "concurrency-check", "context-check", "uninstall", "purge"),
                         help="deployment, preview, verification, inference, or cleanup operation")
     parser.add_argument("--oc", default="oc", help="OpenShift CLI binary")
     parser.add_argument("--namespace", default="mistral-custom-model-ocp", help="dedicated deployment namespace")
@@ -361,16 +360,11 @@ def main():
                         help="let chat and external-route verification use the current oc login for the advertised route")
     parser.add_argument("--include-exchange", action="store_true", help="include prompt and assistant reply in the validate report")
     parser.add_argument("--cleanup-timeout", default="300s", help="per-request cleanup timeout in seconds with an s suffix")
-    parser.add_argument("--run-report", default="", help="verification.json path for purge-run")
     args = parser.parse_args()
     try:
         cfg = config(args)
     except ValueError as error:
         parser.error(str(error))
-    if args.command == "purge-run":
-        return purge_run(Oc(args.oc), cfg, args, OcError)
-    if args.command == "verify-run":
-        return run_runbook(Oc(args.oc), cfg, args, OcError)
     if args.command in ("uninstall", "purge"):
         return cleanup(Oc(args.oc), cfg, args.command, args.cleanup_timeout, OcError)
     if args.command == "render-config":
