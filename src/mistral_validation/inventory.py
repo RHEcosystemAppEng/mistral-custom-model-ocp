@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 from .preparation import MODEL, SHA256, read_layout, render_discovery, unsafe_target
-from .support import timeout_seconds
+from .support import await_job, timeout_seconds
 
 
 ROOT = f"/models/{MODEL}/"
@@ -102,17 +102,11 @@ def collect(oc, cfg, images, timeout, output):
         deadline = time.monotonic() + prepare_timeout_seconds
         logs = []
         for part, name in enumerate(names, 1):
-            while True:
-                job = oc.get("job", name, "-n", namespace)
-                conditions = job.get("status", {}).get("conditions", [])
-                if any(item.get("type") == "Complete" and item.get("status") == "True" for item in conditions):
-                    break
-                if any(item.get("type") == "Failed" and item.get("status") == "True" for item in conditions):
-                    raise ValueError(f"inventory Job part {part} failed; inspect its pod events")
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ValueError(f"inventory Job part {part} timed out; inspect its pod events")
-                time.sleep(min(5, remaining))
+            await_job(
+                oc, name, namespace, deadline,
+                lambda: ValueError(f"inventory Job part {part} failed; inspect its pod events"),
+                lambda: ValueError(f"inventory Job part {part} timed out; inspect its pod events"),
+            )
             pods = oc.get("pods", "-n", namespace, "-l", f"batch.kubernetes.io/job-name={name}").get("items", [])
             if len(pods) != 1 or pods[0].get("spec", {}).get("containers", [{}])[0].get("image") != images[part - 1] or not pods[0].get("status", {}).get("containerStatuses", [{}])[0].get("imageID"):
                 raise ValueError(f"cannot verify pinned image for inventory Job part {part}")

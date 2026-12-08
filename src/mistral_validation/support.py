@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import time
 
 
 TIMEOUT = re.compile(r"[1-9][0-9]*s")
@@ -33,3 +34,17 @@ def has_condition(resource, type_="Ready", status="True"):
     """Report whether a resource's status carries the given condition."""
     return any(item.get("type") == type_ and item.get("status") == status
                for item in resource.get("status", {}).get("conditions", []))
+
+
+def await_job(oc, name, namespace, deadline, on_failure, on_timeout):
+    """Poll a Job until Complete, raising the caller's error on failure or timeout."""
+    while True:
+        job = oc.get("job", name, "-n", namespace)
+        if has_condition(job, "Complete"):
+            return job
+        if has_condition(job, "Failed"):
+            raise on_failure()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise on_timeout()
+        time.sleep(min(5, remaining))

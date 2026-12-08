@@ -15,7 +15,7 @@ from .inventory import collect as collect_inventory
 from .deployment import RUNTIME_IMAGE, render as deployment_config
 from .serving import observe as observe_serving
 from .serving import verify_restart
-from .support import has_condition, save_report, timeout_seconds
+from .support import await_job, has_condition, save_report, timeout_seconds
 from .validation import RouteFailure, verification_token
 from .validation import chat as chat_route
 from .validation import validate as validate_route
@@ -487,17 +487,7 @@ def prepare(oc, cfg, resources, timeout, layout, report_dir):
             oc.apply(resources["items"][1])
             oc.apply(resources["items"][2])
             deadline = time.monotonic() + prepare_timeout_seconds
-            while True:
-                job = oc.get("job", JOB_NAME, "-n", namespace)
-                conditions = job.get("status", {}).get("conditions", [])
-                if any(item.get("type") == "Complete" and item.get("status") == "True" for item in conditions):
-                    break
-                if any(item.get("type") == "Failed" and item.get("status") == "True" for item in conditions):
-                    raise OcError()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise OcError()
-                time.sleep(min(5, remaining))
+            job = await_job(oc, JOB_NAME, namespace, deadline, OcError, OcError)
     except OcError:
         print("FAIL preparation: Job did not complete. Inspect pod status and events with "
               f"oc describe job/{JOB_NAME} -n {namespace}; fix image access, LAYOUT, or PVC capacity, then rerun make prepare")
