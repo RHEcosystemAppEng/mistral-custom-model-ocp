@@ -1,5 +1,6 @@
 """Render the digest-pinned, inventory-gated model preparation resources."""
 
+from collections.abc import Iterable
 from importlib.resources import files
 import json
 from pathlib import Path, PurePosixPath
@@ -14,6 +15,18 @@ JOB_NAME = "mistral-2411-prepare"
 CONFIG_NAME = "mistral-2411-preparation"
 PVC_UID_ANNOTATION = "mistral-validation/pvc-uid"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def unsafe_target(target: object, seen: Iterable[str]) -> bool:
+    """Reject destinations that escape, shadow, or collide inside the staging directory."""
+    if not isinstance(target, str) or not target or target.startswith("/"):
+        return True
+    if any(piece in ("", ".", "..") for piece in target.split("/")):
+        return True
+    if target.startswith(".prep") or target == ".complete.json":
+        return True
+    return any(target == other or target.startswith(other + "/") or other.startswith(target + "/")
+               for other in seen)
 
 
 def read_layout(path, weight_images):
@@ -45,10 +58,11 @@ def read_layout(path, weight_images):
         target = entry.get("target")
         if not isinstance(source, str) or not source.startswith("/") or any(piece in ("", ".", "..") for piece in source.split("/")[1:]):
             raise ValueError("LAYOUT source must be a normalized absolute file path")
-        if not isinstance(target, str) or target.startswith("/") or any(piece in ("", ".", "..") for piece in target.split("/")) or target.startswith(".prep") or target == ".complete.json":
-            raise ValueError("LAYOUT target must be a safe relative file path")
-        if any(target == other or target.startswith(other + "/") or other.startswith(target + "/") for other in seen):
+        if unsafe_target(target, seen):
+            if unsafe_target(target, ()):
+                raise ValueError("LAYOUT target must be a safe relative file path")
             raise ValueError(f"LAYOUT target conflicts with another file: {target}")
+        assert isinstance(target, str)
         seen.add(target)
         if type(entry.get("size")) is not int or entry["size"] < 0:
             raise ValueError("LAYOUT size must be a nonnegative byte count")

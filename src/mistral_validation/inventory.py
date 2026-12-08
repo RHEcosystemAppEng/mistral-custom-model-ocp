@@ -10,7 +10,7 @@ import tempfile
 import time
 from typing import Any
 
-from .preparation import MODEL, SHA256, read_layout, render_discovery
+from .preparation import MODEL, SHA256, read_layout, render_discovery, unsafe_target
 
 
 ROOT = f"/models/{MODEL}/"
@@ -43,14 +43,15 @@ def parse_logs(logs, images):
             if not source.startswith(ROOT):
                 raise ValueError("inventory contains a file outside the model directory")
             target = source[len(ROOT):]
-            if not target or any(piece in ("", ".", "..") for piece in target.split("/")) or target.startswith(".prep") or target == ".complete.json":
-                raise ValueError("inventory contains an unsafe destination")
-            if any(target.startswith(other + "/") or other.startswith(target + "/") for other in entries):
+            previous = entries.get(target)
+            # Exact repeats reuse a validated target and are checked for matching content below.
+            if previous is None and unsafe_target(target, entries):
+                if unsafe_target(target, ()):
+                    raise ValueError("inventory contains an unsafe destination")
                 raise ValueError("inventory has conflicting file and directory destinations")
             if not re.fullmatch(r"0|[1-9][0-9]*", size) or not SHA256.fullmatch(digest):
                 raise ValueError("malformed inventory file metadata")
             entry = {"image": part, "source": source, "target": target, "size": int(size), "sha256": digest}
-            previous = entries.get(target)
             if previous and (previous["size"], previous["sha256"]) != (entry["size"], entry["sha256"]):
                 raise ValueError("duplicate destination has conflicting content; inspect the local images")
             if not previous:
