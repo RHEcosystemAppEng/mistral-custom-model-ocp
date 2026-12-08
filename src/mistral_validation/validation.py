@@ -1,16 +1,14 @@
 """Run chat inference and validate the protected RHOAI external route."""
 
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import sys
-from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .serving import MODEL, SERVED_MODEL
+from . import support
+from .serving import MODEL, ChatReply, chat_payload, chat_reply
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -32,11 +30,6 @@ def oc_login_token(oc, oc_error):
         return ""
 
 
-def chat_payload(prompt: str, max_tokens: int) -> bytes:
-    return json.dumps({"model": SERVED_MODEL, "messages": [{"role": "user", "content": prompt}],
-                       "max_tokens": max_tokens, "temperature": 0}).encode()
-
-
 PAYLOAD = chat_payload(PROMPT, 16)
 
 
@@ -55,11 +48,6 @@ def request_chat(url, token=None, *, payload=PAYLOAD):
         return None, b""
 
 
-class ChatReply(NamedTuple):
-    content: str
-    reached_limit: bool
-
-
 def _chat_reply(body: bytes) -> ChatReply | None:
     if len(body) > 1_000_000:
         return None
@@ -67,18 +55,7 @@ def _chat_reply(body: bytes) -> ChatReply | None:
         data = json.loads(body)
     except (ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(data, dict) or data.get("model") != SERVED_MODEL:
-        return None
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        return None
-    message = choices[0].get("message")
-    if not isinstance(message, dict) or message.get("role") != "assistant":
-        return None
-    content = message.get("content")
-    if isinstance(content, str) and content.strip():
-        return ChatReply(content, choices[0].get("finish_reason") == "length")
-    return None
+    return chat_reply(data)
 
 
 def valid_chat(body):
@@ -108,9 +85,7 @@ def chat_endpoint(oc, namespace, route_url, oc_error, *, require_advertised_rout
         service = oc.get("inferenceservice", MODEL, "-n", namespace)
     except oc_error as error:
         raise RouteFailure("readiness_failed", "cannot inspect InferenceService; check cluster access and deployment") from error
-    ready = any(item.get("type") == "Ready" and item.get("status") == "True"
-                for item in service.get("status", {}).get("conditions", []))
-    if not ready:
+    if not support.has_condition(service):
         raise RouteFailure("readiness_failed", "InferenceService is not Ready; inspect predictor pods and events")
     annotations = service.get("metadata", {}).get("annotations", {})
     if annotations.get("security.opendatahub.io/enable-auth") != "true":
@@ -178,16 +153,6 @@ def chat(oc, namespace, route_url, oc_error, *, use_oc_token=False):
     return 0
 
 
-def save_report(report_dir, namespace, evidence):
-    root = Path(report_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc)
-    path = root / f"validation-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    data = {"timestamp_utc": timestamp.isoformat(), "namespace": namespace, **evidence}
-    path.write_text(json.dumps(data, indent=2) + "\n")
-    return path
-
-
 def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False):
     endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error,
                                        include_exchange=include_exchange)
@@ -206,7 +171,7 @@ def validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_erro
     def finish(result, action, *, endpoint=None):
         evidence["result"] = result
         try:
-            path = save_report(report_dir, namespace, evidence)
+            path = support.save_report(report_dir, namespace, evidence, "validation")
         except OSError:
             print("FAIL validation: cannot save report; check REPORT_DIR")
             return None

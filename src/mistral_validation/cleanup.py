@@ -1,8 +1,7 @@
 """Remove validation workloads separately from their model storage."""
 
-import re
-
 from .preparation import CONFIG_NAME, JOB_NAME, MODEL
+from .support import timeout_seconds
 
 
 # Explicit names avoid deleting unrelated workloads or namespace infrastructure.
@@ -25,7 +24,9 @@ RELATED = [
 def cleanup(oc, cfg, command, timeout, oc_error):
     namespace = cfg["namespace"]
     claim = cfg["pvc"]["name"]
-    if not re.fullmatch(r"[1-9][0-9]*s", timeout):
+    try:
+        timeout_seconds(timeout)
+    except ValueError:
         print(f"FAIL {command}: CLEANUP_TIMEOUT must be a positive number of seconds")
         return 1
     scope = ("-n", namespace, f"--request-timeout={timeout}")

@@ -1,18 +1,16 @@
 """Exercise twenty authenticated requests against the protected external route."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from http.client import HTTPSConnection, HTTPException
-import json
 import socket
-from pathlib import Path
 import threading
 import time
 from urllib.parse import urlsplit
 from typing import Any
 
-from .serving import MODEL, SERVED_MODEL
-from .validation import PAYLOAD, valid_chat, validated_chat_endpoint
+from .capacity import capacity_preamble, save_capacity_report
+from .serving import SERVED_MODEL
+from .validation import PAYLOAD, valid_chat
 
 
 REQUEST_COUNT = 20
@@ -108,14 +106,8 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
                 "elapsed_seconds": 0.0, "requests": [], "result": "prerequisite_failed"}
 
     def finish(detail):
-        timestamp = datetime.now(timezone.utc)
-        evidence["failure_detail"] = detail
         try:
-            root = Path(report_dir)
-            root.mkdir(parents=True, exist_ok=True)
-            path = root / f"concurrency-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-            path.write_text(json.dumps({"timestamp_utc": timestamp.isoformat(), "namespace": namespace,
-                                        **evidence}, indent=2) + "\n")
+            path = save_capacity_report(report_dir, namespace, evidence, "concurrency", detail)
         except OSError:
             print("FAIL concurrency: cannot save report; check REPORT_DIR")
             return 1
@@ -123,18 +115,10 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         print(f"{'PASS' if passed else 'FAIL'} concurrency: {detail}; report {path}")
         return 0 if passed else 1
 
-    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error)
+    endpoint, failure_detail = capacity_preamble(
+        oc, namespace, route_url, token, report_dir, oc_error, evidence)
     if endpoint is None:
-        return finish("protected route precheck failed; inspect validation report")
-    try:
-        service = oc.get("inferenceservice", MODEL, "-n", namespace)
-        resources = service["spec"]["predictor"]["model"]["resources"]
-        count = int(resources["limits"]["nvidia.com/gpu"])
-        if count < 1 or int(resources.get("requests", {}).get("nvidia.com/gpu", count)) != count:
-            raise ValueError()
-        evidence["effective_gpu_count"] = count
-    except (oc_error, KeyError, TypeError, ValueError):
-        return finish("cannot establish deployed GPU allocation; inspect InferenceService")
+        return finish(failure_detail)
     gate = threading.Barrier(REQUEST_COUNT)
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=REQUEST_COUNT) as pool:

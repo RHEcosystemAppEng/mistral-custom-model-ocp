@@ -3,13 +3,15 @@
 from datetime import datetime, timezone
 from http.client import HTTPSConnection, HTTPException
 import json
-from pathlib import Path
 import socket
 import ssl
 import subprocess
 import time
+from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
+
+from .support import has_condition, save_report
 
 
 MODEL = "mistral-large-instruct-2411"
@@ -33,14 +35,17 @@ def health(port):
         return None
 
 
-CHAT_PAYLOAD = {"model": SERVED_MODEL,
-                "messages": [{"role": "user", "content": "Reply with one word: ready"}],
-                "max_tokens": 16, "temperature": 0}
+def chat_payload(prompt: str, max_tokens: int) -> bytes:
+    return json.dumps({"model": SERVED_MODEL, "messages": [{"role": "user", "content": prompt}],
+                       "max_tokens": max_tokens, "temperature": 0}).encode()
+
+
+CHAT_PAYLOAD = chat_payload("Reply with one word: ready", 16)
 
 
 def inference(port):
     request = Request(f"http://127.0.0.1:{port}/v1/chat/completions",
-                      data=json.dumps(CHAT_PAYLOAD).encode(), headers={"Content-Type": "application/json"})
+                      data=CHAT_PAYLOAD, headers={"Content-Type": "application/json"})
     try:
         with OPENER.open(request, timeout=120) as response:
             if response.status != 200:
@@ -51,15 +56,28 @@ def inference(port):
     return valid_inference(data)
 
 
-def valid_inference(data):
-    if not isinstance(data, dict):
-        return False
-    choices = data.get("choices", [])
-    return (data.get("model") == SERVED_MODEL and isinstance(choices, list) and bool(choices)
-            and isinstance(choices[0], dict)
-            and isinstance(choices[0].get("message"), dict)
-            and isinstance(choices[0]["message"].get("content"), str)
-            and bool(choices[0]["message"]["content"].strip()))
+class ChatReply(NamedTuple):
+    content: str
+    reached_limit: bool
+
+
+def chat_reply(data: object) -> ChatReply | None:
+    if not isinstance(data, dict) or data.get("model") != SERVED_MODEL:
+        return None
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    message = choices[0].get("message")
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        return None
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        return ChatReply(content, choices[0].get("finish_reason") == "length")
+    return None
+
+
+def valid_inference(data: object) -> bool:
+    return chat_reply(data) is not None
 
 
 def start_forward(oc_binary, namespace, target, remote_port):
@@ -125,7 +143,7 @@ def service_inference(oc, namespace, oc_error):
             if context is not None:
                 connection = ForwardedServiceTLS(f"{service_name}.{namespace}.svc", port, context)
                 try:
-                    connection.request("POST", "/v1/chat/completions", json.dumps(CHAT_PAYLOAD),
+                    connection.request("POST", "/v1/chat/completions", CHAT_PAYLOAD,
                                        {"Content-Type": "application/json",
                                         "Authorization": f"Bearer {token}"})
                     with connection.getresponse() as response:
@@ -155,21 +173,8 @@ def mounted_readonly(pod, pvc_name, runtime_image):
                and item.get("readOnly") is True for item in containers[0].get("volumeMounts", []))
 
 
-def save_report(report_dir, namespace, data, prefix="serving"):
-    root = Path(report_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(timezone.utc)
-    path = root / f"{prefix}-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    data = {"timestamp_utc": timestamp.isoformat(), "namespace": namespace, **data}
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(data, indent=2) + "\n")
-    temporary.replace(path)
-    return path
-
-
 def is_ready(resource):
-    return any(item.get("type") == "Ready" and item.get("status") == "True"
-               for item in resource.get("status", {}).get("conditions", []))
+    return has_condition(resource)
 
 
 def failed_health_probe(oc, namespace, pod, oc_error):
@@ -323,10 +328,8 @@ def observe(oc, cfg, report_dir, runtime_image, oc_error):
                 pods, service = [], {}
             pod = pods[0] if pods else None
             pod_name = pod.get("metadata", {}).get("name") if pod else None
-            pod_ready = any(item.get("type") == "Ready" and item.get("status") == "True"
-                            for item in pod.get("status", {}).get("conditions", [])) if pod else False
-            service_ready = any(item.get("type") == "Ready" and item.get("status") == "True"
-                                for item in service.get("status", {}).get("conditions", []))
+            pod_ready = pod is not None and is_ready(pod)
+            service_ready = is_ready(service)
             if not pod_ready or not service_ready:
                 observed_unready = True
             waiting = [item.get("state", {}).get("waiting", {})

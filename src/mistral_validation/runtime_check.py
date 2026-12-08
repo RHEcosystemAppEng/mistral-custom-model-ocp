@@ -105,7 +105,8 @@ def metadata_main(runtime_args, runtime_env):
 
 
 def check(oc, cfg, container, report_dir, oc_error):
-    from .serving import MODEL, mounted_readonly, save_report
+    from .serving import MODEL, mounted_readonly
+    from .support import save_report
 
     namespace = cfg["namespace"]
     try:

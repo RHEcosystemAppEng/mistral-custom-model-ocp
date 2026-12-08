@@ -10,7 +10,8 @@ import tempfile
 import time
 from typing import Any
 
-from .preparation import MODEL, SHA256, read_layout, render_discovery
+from .preparation import MODEL, SHA256, read_layout, render_discovery, unsafe_target
+from .support import await_job, timeout_seconds
 
 
 ROOT = f"/models/{MODEL}/"
@@ -43,14 +44,15 @@ def parse_logs(logs, images):
             if not source.startswith(ROOT):
                 raise ValueError("inventory contains a file outside the model directory")
             target = source[len(ROOT):]
-            if not target or any(piece in ("", ".", "..") for piece in target.split("/")) or target.startswith(".prep") or target == ".complete.json":
-                raise ValueError("inventory contains an unsafe destination")
-            if any(target.startswith(other + "/") or other.startswith(target + "/") for other in entries):
+            previous = entries.get(target)
+            # Exact repeats reuse a validated target and are checked for matching content below.
+            if previous is None and unsafe_target(target, entries):
+                if unsafe_target(target, ()):
+                    raise ValueError("inventory contains an unsafe destination")
                 raise ValueError("inventory has conflicting file and directory destinations")
             if not re.fullmatch(r"0|[1-9][0-9]*", size) or not SHA256.fullmatch(digest):
                 raise ValueError("malformed inventory file metadata")
             entry = {"image": part, "source": source, "target": target, "size": int(size), "sha256": digest}
-            previous = entries.get(target)
             if previous and (previous["size"], previous["sha256"]) != (entry["size"], entry["sha256"]):
                 raise ValueError("duplicate destination has conflicting content; inspect the local images")
             if not previous:
@@ -86,8 +88,10 @@ def difference(old, new):
 
 
 def collect(oc, cfg, images, timeout, output):
-    if not re.fullmatch(r"[1-9][0-9]*s", timeout):
-        raise ValueError("PREPARE_TIMEOUT must be a positive number of seconds")
+    try:
+        prepare_timeout_seconds = timeout_seconds(timeout)
+    except ValueError as error:
+        raise ValueError("PREPARE_TIMEOUT must be a positive number of seconds") from error
     resources = render_discovery(cfg, images)
     namespace = cfg["namespace"]
     names = [f"mistral-2411-discover-{part}" for part in range(1, 5)]
@@ -95,20 +99,14 @@ def collect(oc, cfg, images, timeout, output):
         for name in names:
             oc.run("delete", "job", name, "-n", namespace, "--ignore-not-found=true", "--wait=true")
         oc.apply(resources)
-        deadline = time.monotonic() + int(timeout[:-1])
+        deadline = time.monotonic() + prepare_timeout_seconds
         logs = []
         for part, name in enumerate(names, 1):
-            while True:
-                job = oc.get("job", name, "-n", namespace)
-                conditions = job.get("status", {}).get("conditions", [])
-                if any(item.get("type") == "Complete" and item.get("status") == "True" for item in conditions):
-                    break
-                if any(item.get("type") == "Failed" and item.get("status") == "True" for item in conditions):
-                    raise ValueError(f"inventory Job part {part} failed; inspect its pod events")
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ValueError(f"inventory Job part {part} timed out; inspect its pod events")
-                time.sleep(min(5, remaining))
+            await_job(
+                oc, name, namespace, deadline,
+                lambda: ValueError(f"inventory Job part {part} failed; inspect its pod events"),
+                lambda: ValueError(f"inventory Job part {part} timed out; inspect its pod events"),
+            )
             pods = oc.get("pods", "-n", namespace, "-l", f"batch.kubernetes.io/job-name={name}").get("items", [])
             if len(pods) != 1 or pods[0].get("spec", {}).get("containers", [{}])[0].get("image") != images[part - 1] or not pods[0].get("status", {}).get("containerStatuses", [{}])[0].get("imageID"):
                 raise ValueError(f"cannot verify pinned image for inventory Job part {part}")
@@ -116,8 +114,7 @@ def collect(oc, cfg, images, timeout, output):
     except OSError as error:
         raise ValueError("cannot start inventory Jobs; check oc and namespace access") from error
     layout, duplicates = parse_logs(logs, images)
-    read_layout_data = output.exists()
-    if read_layout_data:
+    if output.exists():
         old = read_layout(output, images)
         if old != layout:
             raise ValueError(f"inventory differs from {output}: {difference(old, layout)}; existing file retained")

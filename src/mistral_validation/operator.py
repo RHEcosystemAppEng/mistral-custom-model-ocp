@@ -2,12 +2,10 @@
 """Install, serve, and verify Mistral Large Instruct 2411 on OpenShift AI."""
 
 import argparse
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -16,6 +14,7 @@ from .inventory import collect as collect_inventory
 from .deployment import RUNTIME_IMAGE, render as deployment_config
 from .serving import observe as observe_serving
 from .serving import verify_restart
+from .support import await_job, has_condition, save_report, timeout_seconds
 from .validation import RouteFailure, verification_token
 from .validation import chat as chat_route
 from .validation import validate as validate_route
@@ -61,14 +60,16 @@ def config(args):
     size = quantity(args.pvc_size)
     if size < 140 * 1024**3:
         raise ValueError("PVC_SIZE must be at least the 140Gi baseline")
-    if not re.fullmatch(r"[1-9][0-9]*s", args.serving_timeout):
-        raise ValueError("SERVING_TIMEOUT must be a positive number of seconds")
+    try:
+        serving_timeout_seconds = timeout_seconds(args.serving_timeout)
+    except ValueError as error:
+        raise ValueError("SERVING_TIMEOUT must be a positive number of seconds") from error
     cfg = {
         "namespace": args.namespace,
         "pull_secret": args.pull_secret,
         "pvc": {"name": args.pvc_name, "size": args.pvc_size, "storage_class": args.storage_class or None},
         "gpu_count": gpu_count,
-        "serving_timeout_seconds": int(args.serving_timeout[:-1]),
+        "serving_timeout_seconds": serving_timeout_seconds,
         "images": {"weights": WEIGHT_IMAGES, "runtime": RUNTIME_IMAGE},
     }
     predictor = deployment_config(cfg)["items"][1]["spec"]["predictor"]
@@ -265,7 +266,7 @@ def gpu_node_issue(node):
     spec = node.get("spec", {})
     if spec.get("unschedulable"):
         return "cordoned"
-    if not any(c.get("type") == "Ready" and c.get("status") == "True" for c in node.get("status", {}).get("conditions", [])):
+    if not has_condition(node):
         return "not Ready"
     for taint in spec.get("taints", []):
         if taint.get("effect") in ("NoSchedule", "NoExecute") and not (taint.get("key") == "p4-gpu" and taint.get("effect") == "NoSchedule"):
@@ -311,7 +312,7 @@ def check_kserve(oc, cfg):
     for name in ("servingruntimes.serving.kserve.io", "inferenceservices.serving.kserve.io", "datascienceclusters.datasciencecluster.opendatahub.io"):
         try:
             crd = oc.get("crd", name)
-            established = any(c.get("type") == "Established" and c.get("status") == "True" for c in crd.get("status", {}).get("conditions", []))
+            established = has_condition(crd, "Established")
         except OcError:
             established = False
         ok = report(name, None if established else "CRD is missing or not Established; enable RHOAI KServe or request CRD read access") and ok
@@ -436,21 +437,31 @@ def main():
     return 0 if passed else 1
 
 
+def writable_report_root(report_dir, label):
+    """Return a usable report directory, or None after reporting why it is unusable."""
+    try:
+        root = Path(report_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=root):
+            pass
+        return root
+    except OSError:
+        print(f"FAIL {label}: REPORT_DIR is not writable; choose a writable report directory")
+        return None
+
+
 def prepare(oc, cfg, resources, timeout, layout, report_dir):
-    if not re.fullmatch(r"[1-9][0-9]*s", timeout):
+    try:
+        prepare_timeout_seconds = timeout_seconds(timeout)
+    except ValueError:
         print("FAIL preparation: PREPARE_TIMEOUT must be a positive number of seconds")
         return 1
     inventory_bytes = sum(entry["size"] for entry in layout["files"])
     if inventory_bytes >= quantity(cfg["pvc"]["size"]):
         print("FAIL preparation: inventory exceeds PVC_SIZE; increase PVC_SIZE and rerun")
         return 1
-    try:
-        report_root = Path(report_dir)
-        report_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=report_root):
-            pass
-    except OSError:
-        print("FAIL preparation: REPORT_DIR is not writable; choose a writable report directory")
+    report_root = writable_report_root(report_dir, "preparation")
+    if report_root is None:
         return 1
     if not check_secret(oc, cfg) or not check_storage(oc, cfg):
         return 1
@@ -482,18 +493,8 @@ def prepare(oc, cfg, resources, timeout, layout, report_dir):
             metadata.setdefault("annotations", {})[PVC_UID_ANNOTATION] = identity["uid"]
             oc.apply(resources["items"][1])
             oc.apply(resources["items"][2])
-            deadline = time.monotonic() + int(timeout[:-1])
-            while True:
-                job = oc.get("job", JOB_NAME, "-n", namespace)
-                conditions = job.get("status", {}).get("conditions", [])
-                if any(item.get("type") == "Complete" and item.get("status") == "True" for item in conditions):
-                    break
-                if any(item.get("type") == "Failed" and item.get("status") == "True" for item in conditions):
-                    raise OcError()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise OcError()
-                time.sleep(min(5, remaining))
+            deadline = time.monotonic() + prepare_timeout_seconds
+            job = await_job(oc, JOB_NAME, namespace, deadline, OcError, OcError)
     except OcError:
         print("FAIL preparation: Job did not complete. Inspect pod status and events with "
               f"oc describe job/{JOB_NAME} -n {namespace}; fix image access, LAYOUT, or PVC capacity, then rerun make prepare")
@@ -537,18 +538,13 @@ def prepare(oc, cfg, resources, timeout, layout, report_dir):
     if not match:
         print("FAIL preparation: Job completed without a verified completion report; inspect the Job")
         return 1
-    timestamp = datetime.now(timezone.utc)
-    report_path = report_root / f"preparation-{namespace}-{timestamp.strftime('%Y%m%dT%H%M%SZ')}.json"
-    report_data = {"timestamp_utc": timestamp.isoformat(),
-                   "namespace": namespace, "pvc": {**cfg["pvc"], "uid": identity["uid"]}, "job": JOB_NAME,
+    report_data = {"pvc": {**cfg["pvc"], "uid": identity["uid"]}, "job": JOB_NAME,
                    "model": layout["model"],
                    "verified_files": int(match.group(1)), "peak_pvc_used_kib": int(match.group(2)),
                    "source_images": [{"reference": reference, "observed_image_id": image_id}
                                      for reference, image_id in zip(WEIGHT_IMAGES, pulled)]}
     try:
-        temporary = report_path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(report_data, indent=2) + "\n")
-        temporary.replace(report_path)
+        report_path = save_report(report_root, namespace, report_data, "preparation")
     except OSError:
         print("FAIL preparation: Job completed but local report could not be saved; inspect the Job and REPORT_DIR")
         return 1
@@ -584,9 +580,7 @@ def verified_preparation(oc, cfg, layout=None):
     namespace = cfg["namespace"]
     try:
         job = oc.get("job", JOB_NAME, "-n", namespace)
-        complete = any(condition.get("type") == "Complete" and condition.get("status") == "True"
-                       for condition in job.get("status", {}).get("conditions", []))
-        if not complete:
+        if not has_condition(job, "Complete"):
             return False
         log = oc.run("logs", f"job/{JOB_NAME}", "-n", namespace, "-c", "verify")
         completion = re.search(r"PREPARATION_COMPLETE verified_files=([1-9][0-9]*) peak_pvc_used_kib=[1-9][0-9]*", log)
@@ -626,13 +620,7 @@ def install(oc, cfg, report_dir):
               f"running make prepare PVC_NAME={cfg['pvc']['name']} NAMESPACE={cfg['namespace']} and inspect its report. "
               "For a different or recreated claim, prepare that claim; inspect any completed directory before replacing it.")
         return 1
-    try:
-        report_root = Path(report_dir)
-        report_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=report_root):
-            pass
-    except OSError:
-        print("FAIL install: REPORT_DIR is not writable; choose a writable report directory")
+    if writable_report_root(report_dir, "install") is None:
         return 1
     resources = deployment_config(cfg)["items"]
     try:
@@ -660,8 +648,7 @@ def serving_status(oc, cfg):
     except OcError:
         print(f"FAIL status: cannot inspect predictor pods in {namespace}; check pod read access")
         return 1
-    pod_ready = any(any(condition.get("type") == "Ready" and condition.get("status") == "True"
-                        for condition in pod.get("status", {}).get("conditions", [])) for pod in pods)
+    pod_ready = any(has_condition(pod) for pod in pods)
     if ready and ready.get("status") == "True" and pod_ready:
         print("PASS status: InferenceService and predictor pod Ready")
         return 0
@@ -671,7 +658,3 @@ def serving_status(oc, cfg):
         reason = ready.get("reason", "loading") if ready else "loading"
         print(f"WAIT status: InferenceService not Ready ({reason}); inspect its status in {namespace}")
     return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

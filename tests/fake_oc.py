@@ -143,7 +143,7 @@ if scenario.startswith("serving_") and args and args[0] == "port-forward":
                 self.end_headers()
                 return
             body = json.dumps({"model": "wrong-model" if scenario == "serving_bad_inference" else "mistralai/mistral-large-instruct-2411",
-                               "choices": [{"message": {"content": "Ready."}}]}).encode()
+                               "choices": [{"message": {"role": "assistant", "content": "Ready."}}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
