@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from .preparation import MODEL, SHA256, read_layout, render_discovery, unsafe_target
+from .support import timeout_seconds
 
 
 ROOT = f"/models/{MODEL}/"
@@ -87,8 +88,10 @@ def difference(old, new):
 
 
 def collect(oc, cfg, images, timeout, output):
-    if not re.fullmatch(r"[1-9][0-9]*s", timeout):
-        raise ValueError("PREPARE_TIMEOUT must be a positive number of seconds")
+    try:
+        prepare_timeout_seconds = timeout_seconds(timeout)
+    except ValueError as error:
+        raise ValueError("PREPARE_TIMEOUT must be a positive number of seconds") from error
     resources = render_discovery(cfg, images)
     namespace = cfg["namespace"]
     names = [f"mistral-2411-discover-{part}" for part in range(1, 5)]
@@ -96,7 +99,7 @@ def collect(oc, cfg, images, timeout, output):
         for name in names:
             oc.run("delete", "job", name, "-n", namespace, "--ignore-not-found=true", "--wait=true")
         oc.apply(resources)
-        deadline = time.monotonic() + int(timeout[:-1])
+        deadline = time.monotonic() + prepare_timeout_seconds
         logs = []
         for part, name in enumerate(names, 1):
             while True:

@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +12,7 @@ from typing import Any
 
 from .preparation import JOB_NAME
 from .serving import MODEL
+from .support import timeout_seconds
 from .validation import MISSING_OC_TOKEN_MESSAGE, MISSING_TOKEN_MESSAGE, RouteFailure, verification_token
 
 
@@ -100,8 +100,7 @@ def purge_run(oc, cfg, args, oc_error):
 
     root = Path(args.run_report).resolve().parent
     try:
-        if not re.fullmatch(r"[1-9][0-9]*s", args.cleanup_timeout):
-            raise ValueError()
+        cleanup_timeout_seconds = timeout_seconds(args.cleanup_timeout)
         evidence = json.loads(Path(args.run_report).read_text())
         if evidence["namespace"] != cfg["namespace"] or evidence["requested_configuration"]["pvc"]["name"] != cfg["pvc"]["name"]:
             raise ValueError()
@@ -149,7 +148,7 @@ def purge_run(oc, cfg, args, oc_error):
                     raise ValueError()
                 evidence["cleanup_claim_preserved"] = True
         if volume and evidence.get("storage_reclaim_policy") == "Delete":
-            deadline = time.monotonic() + int(args.cleanup_timeout[:-1])
+            deadline = time.monotonic() + cleanup_timeout_seconds
             while True:
                 try:
                     remaining = oc.get("pv", volume)

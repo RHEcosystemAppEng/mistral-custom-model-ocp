@@ -3,6 +3,10 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
+
+
+TIMEOUT = re.compile(r"[1-9][0-9]*s")
 
 
 def save_report(report_dir, namespace, data, prefix="serving"):
@@ -16,3 +20,10 @@ def save_report(report_dir, namespace, data, prefix="serving"):
     temporary.write_text(json.dumps(data, indent=2) + "\n")
     temporary.replace(path)
     return path
+
+
+def timeout_seconds(value: object) -> int:
+    """Parse a positive `<n>s` timeout, raising ValueError for anything else."""
+    if not isinstance(value, str) or not TIMEOUT.fullmatch(value):
+        raise ValueError("must be a positive number of seconds")
+    return int(value[:-1])

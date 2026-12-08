@@ -15,7 +15,7 @@ from .inventory import collect as collect_inventory
 from .deployment import RUNTIME_IMAGE, render as deployment_config
 from .serving import observe as observe_serving
 from .serving import verify_restart
-from .support import save_report
+from .support import save_report, timeout_seconds
 from .validation import RouteFailure, verification_token
 from .validation import chat as chat_route
 from .validation import validate as validate_route
@@ -61,14 +61,16 @@ def config(args):
     size = quantity(args.pvc_size)
     if size < 140 * 1024**3:
         raise ValueError("PVC_SIZE must be at least the 140Gi baseline")
-    if not re.fullmatch(r"[1-9][0-9]*s", args.serving_timeout):
-        raise ValueError("SERVING_TIMEOUT must be a positive number of seconds")
+    try:
+        serving_timeout_seconds = timeout_seconds(args.serving_timeout)
+    except ValueError as error:
+        raise ValueError("SERVING_TIMEOUT must be a positive number of seconds") from error
     cfg = {
         "namespace": args.namespace,
         "pull_secret": args.pull_secret,
         "pvc": {"name": args.pvc_name, "size": args.pvc_size, "storage_class": args.storage_class or None},
         "gpu_count": gpu_count,
-        "serving_timeout_seconds": int(args.serving_timeout[:-1]),
+        "serving_timeout_seconds": serving_timeout_seconds,
         "images": {"weights": WEIGHT_IMAGES, "runtime": RUNTIME_IMAGE},
     }
     predictor = deployment_config(cfg)["items"][1]["spec"]["predictor"]
@@ -437,7 +439,9 @@ def main():
 
 
 def prepare(oc, cfg, resources, timeout, layout, report_dir):
-    if not re.fullmatch(r"[1-9][0-9]*s", timeout):
+    try:
+        prepare_timeout_seconds = timeout_seconds(timeout)
+    except ValueError:
         print("FAIL preparation: PREPARE_TIMEOUT must be a positive number of seconds")
         return 1
     inventory_bytes = sum(entry["size"] for entry in layout["files"])
@@ -482,7 +486,7 @@ def prepare(oc, cfg, resources, timeout, layout, report_dir):
             metadata.setdefault("annotations", {})[PVC_UID_ANNOTATION] = identity["uid"]
             oc.apply(resources["items"][1])
             oc.apply(resources["items"][2])
-            deadline = time.monotonic() + int(timeout[:-1])
+            deadline = time.monotonic() + prepare_timeout_seconds
             while True:
                 job = oc.get("job", JOB_NAME, "-n", namespace)
                 conditions = job.get("status", {}).get("conditions", [])
