@@ -94,6 +94,8 @@ class ContextWorkflowTests(unittest.TestCase):
                        sent["messages"][0]["content"]):
             self.assertNotIn(secret, result.stdout + result.stderr + raw)
         self.assertFalse(list(self.directory.glob("concurrency-*.json")))
+        self.assertEqual(list(self.directory.glob("validation-*.json")), [])
+        self.assertEqual(self.server.requests, [])
 
     def test_truncated_input_fails_and_reports_observed_token_counts(self):
         self.server.truncated_input = True
@@ -160,13 +162,13 @@ class ContextWorkflowTests(unittest.TestCase):
         self.assertEqual(evidence["result"], "invalid_usage")
         self.assertNotIn("sensitive usage detail", raw + result.stdout + result.stderr)
 
-    def test_unprotected_route_stops_before_tokenization(self):
-        self.server.allow_anonymous = True
-        result, evidence, _ = self.run_check()
+    def test_unready_service_stops_before_tokenization(self):
+        result, evidence, _ = self.run_check(FAKE_OC_SCENARIO="validate_unready")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(evidence["result"], "prerequisite_failed")
-        self.assertEqual(self.server.measured_messages, [])
-        self.assertEqual(self.server.context_requests, [])
+        self.assertIn("InferenceService is not Ready", evidence["failure_detail"])
+        self.assertEqual(self.server.workload_paths, [])
+        self.assertEqual(self.server.requests, [])
 
     def test_missing_token_stops_before_tokenization(self):
         result, evidence, _ = self.run_check(RHOAI_TOKEN="")

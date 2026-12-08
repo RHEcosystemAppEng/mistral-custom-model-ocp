@@ -153,14 +153,8 @@ def chat(oc, namespace, route_url, oc_error, *, use_oc_token=False):
     return 0
 
 
-def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False):
-    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error,
-                                       include_exchange=include_exchange)
-    return 0 if endpoint is not None else 1
-
-
-def validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False) -> str | None:
-    """Report the route precheck and return the endpoint only on success."""
+def validate(oc, namespace, route_url, token, report_dir, oc_error, *, include_exchange=False) -> int:
+    """Check authentication enforcement and inference through the external route."""
     evidence: dict[str, int | bool | str | None] = {
         "unauthenticated_status": None, "authenticated_status": None,
         "authenticated_chat_valid": False, "result": None,
@@ -168,15 +162,15 @@ def validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_erro
     if include_exchange:
         evidence.update(prompt=None, response=None)
 
-    def finish(result, action, *, endpoint=None):
+    def finish(result, action):
         evidence["result"] = result
         try:
             path = support.save_report(report_dir, namespace, evidence, "validation")
         except OSError:
             print("FAIL validation: cannot save report; check REPORT_DIR")
-            return None
+            return 1
         print(f"{'PASS' if result == 'passed' else 'FAIL'} validation: {action}; report {path}")
-        return endpoint
+        return 0 if result == "passed" else 1
 
     try:
         endpoint = chat_endpoint(oc, namespace, route_url, oc_error)
@@ -208,4 +202,4 @@ def validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_erro
     evidence["authenticated_chat_valid"] = True
     if include_exchange:
         evidence["response"] = reply.content.replace(token, "[REDACTED]") if token else reply.content
-    return finish("passed", "unauthenticated request rejected and authenticated chat response valid", endpoint=endpoint)
+    return finish("passed", "unauthenticated request rejected and authenticated chat response valid")

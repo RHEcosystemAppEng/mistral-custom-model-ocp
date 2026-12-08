@@ -112,8 +112,7 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
               f"method={MEASUREMENT_METHOD}; report {path}")
         return 0 if passed else 1
 
-    endpoint, failure_detail = capacity_preamble(
-        oc, namespace, route_url, token, report_dir, oc_error, evidence)
+    endpoint, failure_detail = capacity_preamble(oc, namespace, route_url, oc_error, evidence)
     if endpoint is None:
         return finish(failure_detail)
     try:
