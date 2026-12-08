@@ -8,10 +8,9 @@ import time
 from urllib.parse import urlsplit
 from typing import Any
 
-from .capacity import effective_gpu_count
+from .capacity import capacity_preamble, save_capacity_report
 from .serving import SERVED_MODEL
-from .support import save_report
-from .validation import PAYLOAD, valid_chat, validated_chat_endpoint
+from .validation import PAYLOAD, valid_chat
 
 
 REQUEST_COUNT = 20
@@ -107,9 +106,8 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
                 "elapsed_seconds": 0.0, "requests": [], "result": "prerequisite_failed"}
 
     def finish(detail):
-        evidence["failure_detail"] = detail
         try:
-            path = save_report(report_dir, namespace, evidence, "concurrency")
+            path = save_capacity_report(report_dir, namespace, evidence, "concurrency", detail)
         except OSError:
             print("FAIL concurrency: cannot save report; check REPORT_DIR")
             return 1
@@ -117,13 +115,10 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         print(f"{'PASS' if passed else 'FAIL'} concurrency: {detail}; report {path}")
         return 0 if passed else 1
 
-    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error)
+    endpoint, failure_detail = capacity_preamble(
+        oc, namespace, route_url, token, report_dir, oc_error, evidence)
     if endpoint is None:
-        return finish("protected route precheck failed; inspect validation report")
-    try:
-        evidence["effective_gpu_count"] = effective_gpu_count(oc, namespace)
-    except (oc_error, KeyError, TypeError, ValueError):
-        return finish("cannot establish deployed GPU allocation; inspect InferenceService")
+        return finish(failure_detail)
     gate = threading.Barrier(REQUEST_COUNT)
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=REQUEST_COUNT) as pool:

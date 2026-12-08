@@ -7,10 +7,9 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from .capacity import effective_gpu_count
+from .capacity import capacity_preamble, save_capacity_report
 from .serving import SERVED_MODEL
-from .support import save_report
-from .validation import CHAT_PATH, OPENER, valid_chat, validated_chat_endpoint
+from .validation import CHAT_PATH, OPENER, valid_chat
 
 
 MODEL_LENGTH = 32768
@@ -102,9 +101,8 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
         "timeout_seconds": TIMEOUT_SECONDS, "result": "prerequisite_failed"}
 
     def finish(detail):
-        evidence["failure_detail"] = detail
         try:
-            path = save_report(report_dir, namespace, evidence, "context")
+            path = save_capacity_report(report_dir, namespace, evidence, "context", detail)
         except OSError:
             print("FAIL context: cannot save report; check REPORT_DIR")
             return 1
@@ -114,13 +112,10 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
               f"method={MEASUREMENT_METHOD}; report {path}")
         return 0 if passed else 1
 
-    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error)
+    endpoint, failure_detail = capacity_preamble(
+        oc, namespace, route_url, token, report_dir, oc_error, evidence)
     if endpoint is None:
-        return finish("protected route precheck failed; inspect validation report")
-    try:
-        evidence["effective_gpu_count"] = effective_gpu_count(oc, namespace)
-    except (oc_error, KeyError, TypeError, ValueError):
-        return finish("cannot establish deployed GPU allocation; inspect InferenceService")
+        return finish(failure_detail)
     try:
         payload = measure_request(endpoint.removesuffix(CHAT_PATH), token, evidence)
     except CheckFailure as error:
