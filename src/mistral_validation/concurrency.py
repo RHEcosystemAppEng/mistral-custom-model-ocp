@@ -8,7 +8,8 @@ import time
 from urllib.parse import urlsplit
 from typing import Any
 
-from .serving import MODEL, SERVED_MODEL
+from .capacity import effective_gpu_count
+from .serving import SERVED_MODEL
 from .support import save_report
 from .validation import PAYLOAD, valid_chat, validated_chat_endpoint
 
@@ -120,12 +121,7 @@ def check(oc, cfg, route_url, token, report_dir, oc_error):
     if endpoint is None:
         return finish("protected route precheck failed; inspect validation report")
     try:
-        service = oc.get("inferenceservice", MODEL, "-n", namespace)
-        resources = service["spec"]["predictor"]["model"]["resources"]
-        count = int(resources["limits"]["nvidia.com/gpu"])
-        if count < 1 or int(resources.get("requests", {}).get("nvidia.com/gpu", count)) != count:
-            raise ValueError()
-        evidence["effective_gpu_count"] = count
+        evidence["effective_gpu_count"] = effective_gpu_count(oc, namespace)
     except (oc_error, KeyError, TypeError, ValueError):
         return finish("cannot establish deployed GPU allocation; inspect InferenceService")
     gate = threading.Barrier(REQUEST_COUNT)
