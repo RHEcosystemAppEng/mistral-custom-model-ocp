@@ -15,7 +15,7 @@ from .inventory import collect as collect_inventory
 from .deployment import RUNTIME_IMAGE, render as deployment_config
 from .serving import observe as observe_serving
 from .serving import verify_restart
-from .support import save_report, timeout_seconds
+from .support import has_condition, save_report, timeout_seconds
 from .validation import RouteFailure, verification_token
 from .validation import chat as chat_route
 from .validation import validate as validate_route
@@ -267,7 +267,7 @@ def gpu_node_issue(node):
     spec = node.get("spec", {})
     if spec.get("unschedulable"):
         return "cordoned"
-    if not any(c.get("type") == "Ready" and c.get("status") == "True" for c in node.get("status", {}).get("conditions", [])):
+    if not has_condition(node):
         return "not Ready"
     for taint in spec.get("taints", []):
         if taint.get("effect") in ("NoSchedule", "NoExecute") and not (taint.get("key") == "p4-gpu" and taint.get("effect") == "NoSchedule"):
@@ -313,7 +313,7 @@ def check_kserve(oc, cfg):
     for name in ("servingruntimes.serving.kserve.io", "inferenceservices.serving.kserve.io", "datascienceclusters.datasciencecluster.opendatahub.io"):
         try:
             crd = oc.get("crd", name)
-            established = any(c.get("type") == "Established" and c.get("status") == "True" for c in crd.get("status", {}).get("conditions", []))
+            established = has_condition(crd, "Established")
         except OcError:
             established = False
         ok = report(name, None if established else "CRD is missing or not Established; enable RHOAI KServe or request CRD read access") and ok
@@ -583,9 +583,7 @@ def verified_preparation(oc, cfg, layout=None):
     namespace = cfg["namespace"]
     try:
         job = oc.get("job", JOB_NAME, "-n", namespace)
-        complete = any(condition.get("type") == "Complete" and condition.get("status") == "True"
-                       for condition in job.get("status", {}).get("conditions", []))
-        if not complete:
+        if not has_condition(job, "Complete"):
             return False
         log = oc.run("logs", f"job/{JOB_NAME}", "-n", namespace, "-c", "verify")
         completion = re.search(r"PREPARATION_COMPLETE verified_files=([1-9][0-9]*) peak_pvc_used_kib=[1-9][0-9]*", log)
@@ -659,8 +657,7 @@ def serving_status(oc, cfg):
     except OcError:
         print(f"FAIL status: cannot inspect predictor pods in {namespace}; check pod read access")
         return 1
-    pod_ready = any(any(condition.get("type") == "Ready" and condition.get("status") == "True"
-                        for condition in pod.get("status", {}).get("conditions", [])) for pod in pods)
+    pod_ready = any(has_condition(pod) for pod in pods)
     if ready and ready.get("status") == "True" and pod_ready:
         print("PASS status: InferenceService and predictor pod Ready")
         return 0

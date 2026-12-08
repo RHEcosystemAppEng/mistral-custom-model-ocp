@@ -107,9 +107,7 @@ def chat_endpoint(oc, namespace, route_url, oc_error, *, require_advertised_rout
         service = oc.get("inferenceservice", MODEL, "-n", namespace)
     except oc_error as error:
         raise RouteFailure("readiness_failed", "cannot inspect InferenceService; check cluster access and deployment") from error
-    ready = any(item.get("type") == "Ready" and item.get("status") == "True"
-                for item in service.get("status", {}).get("conditions", []))
-    if not ready:
+    if not support.has_condition(service):
         raise RouteFailure("readiness_failed", "InferenceService is not Ready; inspect predictor pods and events")
     annotations = service.get("metadata", {}).get("annotations", {})
     if annotations.get("security.opendatahub.io/enable-auth") != "true":

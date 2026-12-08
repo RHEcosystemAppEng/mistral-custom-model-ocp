@@ -10,7 +10,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from .support import save_report
+from .support import has_condition, save_report
 
 
 MODEL = "mistral-large-instruct-2411"
@@ -157,8 +157,7 @@ def mounted_readonly(pod, pvc_name, runtime_image):
 
 
 def is_ready(resource):
-    return any(item.get("type") == "Ready" and item.get("status") == "True"
-               for item in resource.get("status", {}).get("conditions", []))
+    return has_condition(resource)
 
 
 def failed_health_probe(oc, namespace, pod, oc_error):
@@ -312,10 +311,8 @@ def observe(oc, cfg, report_dir, runtime_image, oc_error):
                 pods, service = [], {}
             pod = pods[0] if pods else None
             pod_name = pod.get("metadata", {}).get("name") if pod else None
-            pod_ready = any(item.get("type") == "Ready" and item.get("status") == "True"
-                            for item in pod.get("status", {}).get("conditions", [])) if pod else False
-            service_ready = any(item.get("type") == "Ready" and item.get("status") == "True"
-                                for item in service.get("status", {}).get("conditions", []))
+            pod_ready = pod is not None and is_ready(pod)
+            service_ready = is_ready(service)
             if not pod_ready or not service_ready:
                 observed_unready = True
             waiting = [item.get("state", {}).get("waiting", {})

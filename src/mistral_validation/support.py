@@ -27,3 +27,9 @@ def timeout_seconds(value: object) -> int:
     if not isinstance(value, str) or not TIMEOUT.fullmatch(value):
         raise ValueError("must be a positive number of seconds")
     return int(value[:-1])
+
+
+def has_condition(resource, type_="Ready", status="True"):
+    """Report whether a resource's status carries the given condition."""
+    return any(item.get("type") == type_ and item.get("status") == status
+               for item in resource.get("status", {}).get("conditions", []))
