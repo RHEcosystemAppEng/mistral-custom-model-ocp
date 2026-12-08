@@ -3,13 +3,12 @@
 import json
 import os
 import sys
-from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from . import support
-from .serving import MODEL, SERVED_MODEL
+from .serving import MODEL, ChatReply, chat_payload, chat_reply
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -31,11 +30,6 @@ def oc_login_token(oc, oc_error):
         return ""
 
 
-def chat_payload(prompt: str, max_tokens: int) -> bytes:
-    return json.dumps({"model": SERVED_MODEL, "messages": [{"role": "user", "content": prompt}],
-                       "max_tokens": max_tokens, "temperature": 0}).encode()
-
-
 PAYLOAD = chat_payload(PROMPT, 16)
 
 
@@ -54,11 +48,6 @@ def request_chat(url, token=None, *, payload=PAYLOAD):
         return None, b""
 
 
-class ChatReply(NamedTuple):
-    content: str
-    reached_limit: bool
-
-
 def _chat_reply(body: bytes) -> ChatReply | None:
     if len(body) > 1_000_000:
         return None
@@ -66,18 +55,7 @@ def _chat_reply(body: bytes) -> ChatReply | None:
         data = json.loads(body)
     except (ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(data, dict) or data.get("model") != SERVED_MODEL:
-        return None
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        return None
-    message = choices[0].get("message")
-    if not isinstance(message, dict) or message.get("role") != "assistant":
-        return None
-    content = message.get("content")
-    if isinstance(content, str) and content.strip():
-        return ChatReply(content, choices[0].get("finish_reason") == "length")
-    return None
+    return chat_reply(data)
 
 
 def valid_chat(body):

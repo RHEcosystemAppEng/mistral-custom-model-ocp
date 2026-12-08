@@ -10,6 +10,16 @@ from unittest.mock import Mock, patch
 from mistral_validation import serving
 
 
+class ChatResponseTests(unittest.TestCase):
+    def test_inference_requires_assistant_role(self):
+        for message in ({"content": "ready"}, {"role": "user", "content": "ready"}):
+            with self.subTest(message=message):
+                self.assertFalse(serving.valid_inference({
+                    "model": serving.SERVED_MODEL,
+                    "choices": [{"message": message}],
+                }))
+
+
 class ProtectedServiceTests(unittest.TestCase):
     def setUp(self):
         self.oc = Mock(binary="oc")
@@ -19,7 +29,7 @@ class ProtectedServiceTests(unittest.TestCase):
 
     def test_protected_service_uses_cluster_ca_dns_name_and_operator_token(self):
         response = io.StringIO(json.dumps({"model": serving.SERVED_MODEL,
-                                          "choices": [{"message": {"content": "ready"}}]}))
+                                          "choices": [{"message": {"role": "assistant", "content": "ready"}}]}))
         response.status = 200
         connection = Mock()
         connection.getresponse.return_value = response
