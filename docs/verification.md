@@ -10,6 +10,10 @@ With an active `oc` login that has model access, the external-route checks use t
 HTTPS route advertised by the InferenceService. An explicit `RHOAI_TOKEN` takes
 precedence and is required when you supply `ROUTE_URL`. If you export a token,
 run `unset RHOAI_TOKEN` after the checks.
+Use `make validate` to verify that the route rejects unauthenticated requests
+and serves authenticated chat. The capacity checks resolve the HTTPS endpoint
+from a Ready InferenceService configured for platform authentication, then send
+their authenticated workloads directly.
 Reports are written under `reports/` by default; set `REPORT_DIR` to override it.
 Keep reports private and out of Git.
 
@@ -44,13 +48,12 @@ With an active `oc` login that has model access, run:
 make concurrency-check NAMESPACE=mistral-custom-model-ocp
 ```
 
-The command repeats the protected-route precheck, then releases 20 worker threads
-at a barrier to send 20 authenticated, short chat requests to the external HTTPS
-route. It requires all 20 to return HTTP 200 and a valid assistant response from
+The command releases 20 worker threads at a barrier to send 20 authenticated,
+short chat requests to the external HTTPS route. It requires all 20 to return
+HTTP 200 and a valid assistant response from
 `mistralai/mistral-large-instruct-2411`. Each request has a 120-second deadline,
 including connection, headers, and response body; TLS verification stays enabled
-and redirects are not followed. The precheck runs separately before the timed
-batch and uses the route validator's 120-second socket timeout.
+and redirects are not followed.
 
 This is separate from the near-32K context check: it uses short prompts and at
 most 16 output tokens per request. It demonstrates concurrent client requests;
@@ -60,9 +63,9 @@ it does not measure the server scheduler's simultaneous resident sequences.
 limit as `effective_gpu_count` (requiring a matching request if specified), the
 request count, batch elapsed time, deadline, and every request's ID, elapsed time,
 HTTP status, and outcome. Local `GPU_COUNT` does not override the observed GPU
-count. The separate `validation-*.json` records the precheck. Set `REPORT_DIR` to
-choose another directory. Neither report saves credentials, URLs, prompts, or
-response content. Success prints `PASS` and exits zero; any invalid response,
+count. Set `REPORT_DIR` to choose another directory. The report omits
+credentials, URLs, prompts, and response content. Success prints `PASS` and
+exits zero; any invalid response,
 HTTP error, timeout, transport failure, failed prerequisite, or report write
 failure exits nonzero. Per-request outcomes distinguish rejected authentication,
 other HTTP errors, invalid chat/model responses, timeouts, and transport errors.
@@ -77,9 +80,8 @@ Run this check separately from concurrency:
 make context-check NAMESPACE=mistral-custom-model-ocp
 ```
 
-The command repeats the protected-route precheck, then uses
-authenticated `POST /tokenize` requests to measure synthetic padding with the
-server's chat template and generation prompt. This uses the
+The command uses authenticated `POST /tokenize` requests to measure synthetic
+padding with the server's chat template and generation prompt. This uses the
 [vLLM tokenization API](https://docs.vllm.ai/en/v0.6.3.post1/serving/openai_compatible_server.html).
 The endpoint must be accessible through the protected route and return a token
 count and `max_model_len` of 32768. A missing endpoint, malformed measurement,
@@ -100,9 +102,9 @@ this is not a deadline for the entire measurement and inference workflow.
 (requiring a matching request if present), configured and observed model lengths,
 measurement method, measured input count, output reservation, returned usage,
 inference elapsed time, HTTP statuses, and outcome. Local `GPU_COUNT` does not
-override the observed GPU count. The separate `validation-*.json` records the
-precheck. Set `REPORT_DIR` to choose another location. Reports and console output
-omit credentials, URLs, prompts, token IDs, response bodies, and model content.
+override the observed GPU count. Set `REPORT_DIR` to choose another location.
+Reports and console output omit credentials, URLs, prompts, token IDs, response
+bodies, and model content.
 
 Success exits zero. Failed prerequisites, measurement, authentication, HTTP
 rejection, transport, response validation, usage mismatch, or report writes exit

@@ -2,7 +2,7 @@
 
 from .serving import MODEL
 from .support import save_report
-from .validation import validated_chat_endpoint
+from .validation import RouteFailure, chat_endpoint
 
 
 def effective_gpu_count(oc, namespace) -> int:
@@ -15,12 +15,13 @@ def effective_gpu_count(oc, namespace) -> int:
     return count
 
 
-def capacity_preamble(oc, namespace, route_url, token, report_dir, oc_error,
+def capacity_preamble(oc, namespace, route_url, oc_error,
                       evidence) -> tuple[str | None, str | None]:
-    """Return the validated endpoint or a failure detail, and record the deployed GPUs."""
-    endpoint = validated_chat_endpoint(oc, namespace, route_url, token, report_dir, oc_error)
-    if endpoint is None:
-        return None, "protected route precheck failed; inspect validation report"
+    """Resolve the chat endpoint and record the deployed GPUs before sending requests."""
+    try:
+        endpoint = chat_endpoint(oc, namespace, route_url, oc_error)
+    except RouteFailure as error:
+        return None, str(error)
     try:
         evidence["effective_gpu_count"] = effective_gpu_count(oc, namespace)
     except (oc_error, KeyError, TypeError, ValueError):

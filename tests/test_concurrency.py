@@ -18,14 +18,12 @@ class ConcurrentRouteHandler(RouteHandler):
             with self.server.count_lock:
                 self.server.auth_count += 1
                 index = self.server.auth_count
-            # The first authenticated request is the route precheck.
-            if index > 1:
-                try:
-                    self.server.batch.wait(timeout=10)
-                except threading.BrokenBarrierError:
-                    self.send_error(500)
-                    return
-            if index == 2 and getattr(self.server, "batch_failure", False):
+            try:
+                self.server.batch.wait(timeout=10)
+            except threading.BrokenBarrierError:
+                self.send_error(500)
+                return
+            if index == 1 and getattr(self.server, "batch_failure", False):
                 self.rfile.read(int(self.headers["Content-Length"]))
                 body = json.dumps({"model": "wrong-model", "choices": [{"message": {
                     "role": "assistant", "content": "sensitive batch content"}}]}).encode()
@@ -69,10 +67,9 @@ class ConcurrencyWorkflowTests(unittest.TestCase):
         self.assertGreater(evidence["elapsed_seconds"], 0)
         for secret in ("platform-secret", "Sensitive generated answer", self.url):
             self.assertNotIn(secret, result.stdout + result.stderr + raw)
-        validation_report, = self.directory.glob("validation-*.json")
-        validation = json.loads(validation_report.read_text())
-        self.assertNotIn("prompt", validation)
-        self.assertNotIn("response", validation)
+        self.assertEqual(len(self.server.requests), 20)
+        self.assertTrue(all(auth == "Bearer platform-secret" for _, auth, _ in self.server.requests))
+        self.assertEqual(list(self.directory.glob("validation-*.json")), [])
 
     def test_make_uses_oc_login_for_the_advertised_route(self):
         routes = self.directory / "routes.json"
@@ -81,7 +78,7 @@ class ConcurrencyWorkflowTests(unittest.TestCase):
             ROUTE_URL="", RHOAI_TOKEN="", FAKE_OC_ROUTE_SEQUENCE=str(routes), FAKE_OC_TOKEN="platform-secret")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(evidence["result"], "passed")
-        self.assertEqual(self.server.auth_count, 21)
+        self.assertEqual(self.server.auth_count, 20)
         self.assertEqual({path for path, _, _ in self.server.requests}, {"/v1/chat/completions"})
         self.assertNotIn("platform-secret", result.stdout + result.stderr + raw)
 
@@ -103,13 +100,13 @@ class ConcurrencyWorkflowTests(unittest.TestCase):
         self.assertEqual(sum(r["result"] == "passed" for r in evidence["requests"]), 19)
         self.assertNotIn("sensitive batch content", raw + result.stdout + result.stderr)
 
-    def test_unprotected_route_stops_before_batch(self):
-        self.server.allow_anonymous = True
-        result, evidence, _ = self.run_check()
+    def test_invalid_token_is_reported_for_each_batch_request(self):
+        result, evidence, _ = self.run_check(RHOAI_TOKEN="invalid-token")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(evidence["result"], "prerequisite_failed")
-        self.assertEqual(evidence["requests"], [])
-        self.assertEqual(self.server.auth_count, 0)
+        self.assertEqual(evidence["result"], "failed")
+        self.assertEqual(len(evidence["requests"]), 20)
+        self.assertTrue(all(r["result"] == "authentication_failed" and r["http_status"] == 403
+                            for r in evidence["requests"]))
 
 
 class RequestDeadlineTests(unittest.TestCase):
