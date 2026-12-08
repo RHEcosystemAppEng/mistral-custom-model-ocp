@@ -159,8 +159,9 @@ then follow the [troubleshooting guide](../README.md#troubleshooting).
 Retain the complete private bundle.
 
 Automated HTTP and structural response checks do not establish answer relevance.
-The wrapper leaves human review pending and exits nonzero while review or cleanup
-is outstanding. There is no CLI command to complete the human-review stage.
+The wrapper exits zero when the automated checks pass and nonzero when the
+automated run fails. Human review and cleanup still require separate steps.
+There is no CLI command to complete the human-review stage.
 For a separate human assessment, inspect responses to short synthetic questions
 with known answers and record only the review timestamp, sample count, reviewer
 identifier, and a conclusion of relevant, mixed, or irrelevant. Keep prompts and

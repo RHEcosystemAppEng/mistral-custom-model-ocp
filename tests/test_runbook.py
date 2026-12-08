@@ -89,13 +89,15 @@ class RunbookTests(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text()), self.objects)
 
     def test_external_route_stages_read_current_login(self):
-        report, _, checks = self.simulate_external_route_stages("context-login")
+        code, report, _, checks = self.simulate_external_route_stages("context-login")
+        self.assertEqual(code, 0)
         self.assertEqual(report["result"], "automated_checks_passed_human_review_pending")
         self.assertEqual([check.call_args.args[3] for check in checks],
                          ["validate-login", "concurrency-login", "context-login"])
 
     def test_lost_login_is_recorded_in_the_failed_stage(self):
-        report, summary, checks = self.simulate_external_route_stages(operator.OcError())
+        code, report, summary, checks = self.simulate_external_route_stages(operator.OcError())
+        self.assertEqual(code, 1)
         self.assertEqual(report["checks"]["concurrency-check"]["result"], "passed")
         failed = report["checks"]["context-check"]
         self.assertEqual(failed["result"], "failed")
@@ -139,7 +141,7 @@ class RunbookTests(unittest.TestCase):
               patch.object(runbook.subprocess, "Popen", return_value=process),
               patch.object(runbook.subprocess, "run", side_effect=run_stage),
               redirect_stdout(io.StringIO()) as output):
-            self.assertEqual(operator.main(), 1)
+            code = operator.main()
         self.assertEqual(oc.run.call_args_list, [call("whoami", "--show-token")] * 4)
         report_path = next(self.root.glob("run-*/verification.json"))
         raw = report_path.read_text()
@@ -147,7 +149,7 @@ class RunbookTests(unittest.TestCase):
         for login in logins:
             if isinstance(login, str):
                 self.assertNotIn(login, raw + summary + output.getvalue())
-        return json.loads(raw), summary, (validate, concurrency, context)
+        return code, json.loads(raw), summary, (validate, concurrency, context)
 
     def test_purge_refuses_replacement_claim(self):
         report = self.root / "verification.json"
