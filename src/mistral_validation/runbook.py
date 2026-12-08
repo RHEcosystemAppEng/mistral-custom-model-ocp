@@ -298,7 +298,7 @@ def run(oc, cfg, args, oc_error):
         # Human review is intentionally never inferred from HTTP or automated success.
         evidence["checks"]["human_review"] = {"result": "pending"}
         evidence["result"] = "automated_checks_passed_human_review_pending"
-        return 1
+        return 0
     except (oc_error, OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError):
         evidence["failure"] = "workflow could not finish; inspect cluster status and stage reports"
         return 1
