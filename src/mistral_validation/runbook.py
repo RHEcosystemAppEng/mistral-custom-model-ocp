@@ -10,6 +10,7 @@ import sys
 import time
 from typing import Any
 
+from .cleanup import cleanup
 from .preparation import JOB_NAME
 from .serving import MODEL
 from .support import timeout_seconds
@@ -96,8 +97,6 @@ def persist(root, evidence):
 
 def purge_run(oc, cfg, args, oc_error):
     """Explicitly finish cleanup of a recorded run; retain pending human review."""
-    from .cleanup import cleanup
-
     root = Path(args.run_report).resolve().parent
     try:
         cleanup_timeout_seconds = timeout_seconds(args.cleanup_timeout)

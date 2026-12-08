@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -438,6 +437,19 @@ def main():
     return 0 if passed else 1
 
 
+def writable_report_root(report_dir, label):
+    """Return a usable report directory, or None after reporting why it is unusable."""
+    try:
+        root = Path(report_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=root):
+            pass
+        return root
+    except OSError:
+        print(f"FAIL {label}: REPORT_DIR is not writable; choose a writable report directory")
+        return None
+
+
 def prepare(oc, cfg, resources, timeout, layout, report_dir):
     try:
         prepare_timeout_seconds = timeout_seconds(timeout)
@@ -448,13 +460,8 @@ def prepare(oc, cfg, resources, timeout, layout, report_dir):
     if inventory_bytes >= quantity(cfg["pvc"]["size"]):
         print("FAIL preparation: inventory exceeds PVC_SIZE; increase PVC_SIZE and rerun")
         return 1
-    try:
-        report_root = Path(report_dir)
-        report_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=report_root):
-            pass
-    except OSError:
-        print("FAIL preparation: REPORT_DIR is not writable; choose a writable report directory")
+    report_root = writable_report_root(report_dir, "preparation")
+    if report_root is None:
         return 1
     if not check_secret(oc, cfg) or not check_storage(oc, cfg):
         return 1
@@ -613,13 +620,7 @@ def install(oc, cfg, report_dir):
               f"running make prepare PVC_NAME={cfg['pvc']['name']} NAMESPACE={cfg['namespace']} and inspect its report. "
               "For a different or recreated claim, prepare that claim; inspect any completed directory before replacing it.")
         return 1
-    try:
-        report_root = Path(report_dir)
-        report_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=report_root):
-            pass
-    except OSError:
-        print("FAIL install: REPORT_DIR is not writable; choose a writable report directory")
+    if writable_report_root(report_dir, "install") is None:
         return 1
     resources = deployment_config(cfg)["items"]
     try:
@@ -657,7 +658,3 @@ def serving_status(oc, cfg):
         reason = ready.get("reason", "loading") if ready else "loading"
         print(f"WAIT status: InferenceService not Ready ({reason}); inspect its status in {namespace}")
     return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

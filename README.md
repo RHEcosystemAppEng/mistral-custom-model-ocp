@@ -69,7 +69,7 @@ namespace or creates it when absent, but does not create the pull secret.
 | `REPORT_DIR` | `reports` | Local operation reports |
 | `CLEANUP_TIMEOUT` | `300s` | Timeout per cleanup deletion or API request |
 | `OC` | `oc` | OpenShift CLI binary |
-| `PYTHON` | `python3` | Python binary |
+| `PYTHON` | `.venv/bin/python`, else `python3` | Python binary |
 
 Make accepts exported variables as well as command-line overrides; command-line
 values take precedence. Keep the same namespace, pull secret, PVC, and GPU

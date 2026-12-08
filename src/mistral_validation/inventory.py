@@ -114,8 +114,7 @@ def collect(oc, cfg, images, timeout, output):
     except OSError as error:
         raise ValueError("cannot start inventory Jobs; check oc and namespace access") from error
     layout, duplicates = parse_logs(logs, images)
-    read_layout_data = output.exists()
-    if read_layout_data:
+    if output.exists():
         old = read_layout(output, images)
         if old != layout:
             raise ValueError(f"inventory differs from {output}: {difference(old, layout)}; existing file retained")
