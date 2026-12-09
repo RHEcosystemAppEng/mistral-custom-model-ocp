@@ -29,6 +29,13 @@ separate files and verifies the extracted files against a private inventory.
 Image digests identify the source content; per-file sizes and SHA-256 values
 verify the copied content before the completed directory is published.
 
+Assembling the model on the PVC lets `make install` require evidence of size
+and SHA-256 verification before applying the serving resources. Preparation
+incurs the copy and verification cost once per prepared volume, and serving
+pods reuse the assembled files on startup. Assembly runs in a separate Job,
+so the vendor-managed runtime image requires no custom assembly code. The full
+evaluation is tracked under `RHAIRFE-3740`.
+
 Run inventory after preflight in the selected namespace. The command scans
 every regular file under `/models/mistral-large-instruct-2411/` in all four
 digest-pinned images and writes `.local/2411-layout.json`. The JSON records
@@ -230,6 +237,48 @@ unverified. `make status` checks the InferenceService and predictor pod conditio
 If startup times out, inspect the predictor pod's events and logs. For an SCC
 rejection, inspect the compatibility of the runtime and platform security
 configuration. The templates require standard restricted or nonroot SCC access.
+
+## What is model-specific
+
+Targeting a different model requires reviewing these settings together.
+
+- **Weight sourcing and integrity.** The [operator](../src/mistral_validation/operator.py)
+  pins four weight images by digest and defaults to `.local/2411-layout.json`.
+  [Inventory discovery](../src/mistral_validation/inventory.py) scans four image
+  parts and requires the model index to name exactly the 26 expected safetensors
+  shards. A different model needs its own pinned sources and inventory checks
+  that preserve per-file size and SHA-256 verification before publication.
+- **PVC layout and capacity.** The [preparation worker](../src/mistral_validation/prepare_worker.py)
+  uses model-specific final and staging directory names and a peak-usage marker
+  name. The runtime's `--model` path must point to the final directory on the
+  serving pod's PVC mount. The [operator](../src/mistral_validation/operator.py)
+  sets a `140Gi` baseline for this deployment. Capacity depends on the extracted
+  model and staging usage.
+- **Serving configuration.** The [ServingRuntime template](../src/mistral_validation/templates/serving-runtime.yaml)
+  pins the vendor runtime image and sets the `--model` path, `--served-model-name`,
+  `--max-model-len=32768`, `--max-num-seqs=20`, and `--tool-call-parser=mistral`.
+  These are configured values. Capacity and compatibility depend on the model,
+  runtime, and hardware.
+- **Resource names and source paths.** The [InferenceService](../src/mistral_validation/templates/inference-service.yaml),
+  [discovery Job](../src/mistral_validation/templates/discovery-job.yaml),
+  [preparation Job](../src/mistral_validation/templates/preparation-job.yaml), and
+  [preparation ConfigMap](../src/mistral_validation/templates/preparation-configmap.yaml)
+  carry model-specific resource names. Discovery sets the in-image model path,
+  and [preparation](../src/mistral_validation/preparation.py) uses the resulting
+  inventory to render the copy commands. The
+  [operator](../src/mistral_validation/operator.py) uses the InferenceService
+  name for status and predictor pod lookup.
+
+Hardware and scheduling settings need a separate review. The fallback loader
+(`VLLM_USE_FALLBACK_LOADER=1`) and `--allowed-missing-params` allowlist address
+vendor loader behavior in the [A100 serving configuration](#serving-behavior-and-runtime-compatibility).
+`GPU_COUNT` defaults to eight and sets both the GPU count for the predictor pod
+and tensor parallel size. The `p4-gpu:NoSchedule` toleration reflects cluster
+scheduling policy. See the [ServingRuntime template](../src/mistral_validation/templates/serving-runtime.yaml)
+and [InferenceService template](../src/mistral_validation/templates/inference-service.yaml).
+
+[Issue #12](https://github.com/RHEcosystemAppEng/mistral-custom-model-ocp/issues/12) tracks
+the deferred work to parameterize the installer for a second model.
 
 ## Runtime diagnostic
 
