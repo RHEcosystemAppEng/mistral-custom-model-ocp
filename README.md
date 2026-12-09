@@ -257,6 +257,7 @@ preparation, and installation.
 
 ## Further documentation
 
+- [Tested & Verified support scope](docs/support-scope.md)
 - [Configuration, preparation, and runtime reference](docs/reference.md)
 - [Extended deployment verification](docs/verification.md)
 - [Development and local checks](docs/development.md)
