@@ -277,7 +277,7 @@ and tensor parallel size. The `p4-gpu:NoSchedule` toleration reflects cluster
 scheduling policy. See the [ServingRuntime template](../src/mistral_validation/templates/serving-runtime.yaml)
 and [InferenceService template](../src/mistral_validation/templates/inference-service.yaml).
 
-[Issue #1](https://github.com/TomerG2/mistral-custom-model-ocp/issues/1) tracks
+[Issue #12](https://github.com/RHEcosystemAppEng/mistral-custom-model-ocp/issues/12) tracks
 the deferred work to parameterize the installer for a second model.
 
 ## Runtime diagnostic
