@@ -1,0 +1,131 @@
+"""Exercise twenty authenticated requests against the protected external route."""
+
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPSConnection, HTTPException
+import socket
+import threading
+import time
+from urllib.parse import urlsplit
+from typing import Any
+
+from .capacity import capacity_preamble, save_capacity_report
+from .serving import SERVED_MODEL
+from .validation import PAYLOAD, valid_chat
+
+
+REQUEST_COUNT = 20
+TIMEOUT_SECONDS = 120
+
+
+def chat_outcome(endpoint, token, index, gate):
+    parsed = urlsplit(endpoint)
+    connection = HTTPSConnection(parsed.hostname, parsed.port, timeout=TIMEOUT_SECONDS)
+    gate.wait()
+    started = time.monotonic()
+    deadline = started + TIMEOUT_SECONDS
+    status = None
+    result = "transport_failed"
+    timer = None
+    connected = threading.Event()
+    connect_errors = []
+
+    def connect():
+        try:
+            connection.connect()
+        except (OSError, HTTPException, ValueError):
+            connect_errors.append(True)
+        finally:
+            if time.monotonic() >= deadline:
+                connection.close()
+            connected.set()
+
+    try:
+        # DNS resolution does not honor socket timeouts. A daemon connector
+        # bounds the caller's wait even when the system resolver stalls.
+        threading.Thread(target=connect, daemon=True).start()
+        if not connected.wait(max(0, deadline - time.monotonic())):
+            raise TimeoutError()
+        if time.monotonic() >= deadline:
+            raise TimeoutError()
+        if connect_errors:
+            raise OSError()
+        connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
+        sock = connection.sock
+
+        def interrupt():
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        timer = threading.Timer(max(0.001, deadline - time.monotonic()), interrupt)
+        timer.daemon = True
+        timer.start()
+        connection.request("POST", parsed.path, body=PAYLOAD,
+                           headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+        connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
+        response = connection.getresponse()
+        status = response.status
+        body = bytearray()
+        while len(body) <= 1_000_000 and not response.isclosed():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError()
+            # HTTPResponse can detach a closing connection's socket from the
+            # connection object, so retain it before reading the response.
+            sock.settimeout(remaining)
+            chunk = response.read1(min(65536, 1_000_001 - len(body)))
+            if not chunk:
+                break
+            body.extend(chunk)
+        if status in (401, 403):
+            result = "authentication_failed"
+        elif status != 200:
+            result = "http_failed"
+        else:
+            result = "passed" if valid_chat(body) else "invalid_chat"
+    except TimeoutError:
+        result = "timeout"
+    except (OSError, HTTPException, ValueError):
+        result = "transport_failed"
+    finally:
+        if timer is not None:
+            timer.cancel()
+        connection.close()
+    elapsed = time.monotonic() - started
+    if elapsed > TIMEOUT_SECONDS:
+        result = "timeout"
+    return {"request_id": index, "http_status": status, "result": result,
+            "elapsed_seconds": round(elapsed, 3)}
+
+
+def check(oc, cfg, route_url, token, report_dir, oc_error):
+    namespace = cfg["namespace"]
+    evidence: dict[str, Any] = {"model": SERVED_MODEL, "effective_gpu_count": None,
+                "request_count": REQUEST_COUNT, "timeout_seconds": TIMEOUT_SECONDS,
+                "elapsed_seconds": 0.0, "requests": [], "result": "prerequisite_failed"}
+
+    def finish(detail):
+        try:
+            path = save_capacity_report(report_dir, namespace, evidence, "concurrency", detail)
+        except OSError:
+            print("FAIL concurrency: cannot save report; check REPORT_DIR")
+            return 1
+        passed = evidence["result"] == "passed"
+        print(f"{'PASS' if passed else 'FAIL'} concurrency: {detail}; report {path}")
+        return 0 if passed else 1
+
+    endpoint, failure_detail = capacity_preamble(oc, namespace, route_url, oc_error, evidence)
+    if endpoint is None:
+        return finish(failure_detail)
+    gate = threading.Barrier(REQUEST_COUNT)
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=REQUEST_COUNT) as pool:
+        futures = [pool.submit(chat_outcome, endpoint, token, index, gate)
+                   for index in range(1, REQUEST_COUNT + 1)]
+        evidence["requests"] = [future.result() for future in futures]
+    evidence["elapsed_seconds"] = round(time.monotonic() - started, 3)
+    passed = all(item["result"] == "passed" for item in evidence["requests"])
+    evidence["result"] = "passed" if passed else "failed"
+    return finish("20/20 valid responses" if passed else
+                  "one or more requests failed; inspect per-request outcomes and model readiness, access, and logs")
